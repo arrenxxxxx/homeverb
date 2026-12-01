@@ -816,12 +816,7 @@ class _ClimateControlsState extends State<ClimateControls>
           const SizedBox(height: 8),
           featureGroup('Light and sound', utilities),
         ],
-        if (receipt != null &&
-            receipt['device_id'] == c.selectedDevice &&
-            (['unknown', 'failed', 'partial'].contains(receipt['status']) ||
-                (receipt['status'] == 'accepted' && c.error != null)) &&
-            pending == null &&
-            !c.isCommandError) ...[
+        if (receipt != null && c.showDeviceReceipt && pending == null) ...[
           const SizedBox(height: 16),
           Semantics(
             liveRegion: true,

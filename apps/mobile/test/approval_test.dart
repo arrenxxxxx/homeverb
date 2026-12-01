@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:io';
+import 'package:homeverb_mobile/skin.dart';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -28,6 +30,8 @@ class LostApprovalReply implements CoreClient, ApprovalClient {
   LostApprovalReply(this.native);
   final NativeClient native;
   int sends = 0;
+  Completer<void>? submitGate;
+  String? lookupFailure;
   bool loseReply = true;
   @override
   bool get supportsTrustedApproval => true;
@@ -40,14 +44,20 @@ class LostApprovalReply implements CoreClient, ApprovalClient {
   @override
   Future<Json> executeApproved(ApprovalPreview preview) async {
     sends++;
+    await submitGate?.future;
     final result = await native.executeApproved(preview);
     if (!loseReply) return result;
     throw NativeFailure('NATIVE_ERROR', 'Fictional lost reply.');
   }
 
   @override
-  Future<dynamic> call(String method, [Json fields = const {}]) =>
-      native.call(method, fields);
+  Future<dynamic> call(String method, [Json fields = const {}]) async {
+    if (method == 'get_execution' && lookupFailure != null) {
+      throw NativeFailure(lookupFailure!, 'Fictional lookup failure.');
+    }
+    return native.call(method, fields);
+  }
+
   @override
   void foreground(bool value) => native.foreground(value);
   @override
@@ -379,6 +389,12 @@ void main({bool deviceRun = false}) {
         expect(state.approvalPreview, isNull);
         expect(find.text('Confirm Command'), findsNothing);
         expect(state.error.toString(), contains('APPROVAL_EXPIRED'));
+        expect(
+          find.text(
+            'The confirmation expired. Review the command again before confirming.',
+          ),
+          findsOneWidget,
+        );
         await form();
         await tap('Review Command');
         state.setForeground(false);
@@ -389,7 +405,42 @@ void main({bool deviceRun = false}) {
         await form();
         await tap('Review Command');
         final request = state.approvalPreview!.command['request_id'];
-        await tap('Confirm Command');
+        bridge.submitGate = Completer<void>();
+        final confirm = find.text('Confirm Command');
+        await tester.ensureVisible(confirm);
+        await tester.tap(confirm);
+        await tester.pump();
+        expect(state.approvalSubmitting, true);
+        expect(state.approvalPreview, isNull);
+        expect(find.byType(OperationProgress), findsOneWidget);
+        for (final label in ['Confirm Command', 'Cancel']) {
+          expect(
+            tester
+                .widget<ActionButton>(
+                  find.widgetWithText(ActionButton, label).last,
+                )
+                .onPressed,
+            isNull,
+          );
+        }
+        expect(find.text('Look Up Receipt'), findsNothing);
+        expect(
+          tester
+              .widget<ModalBarrier>(find.byType(ModalBarrier).last)
+              .dismissible,
+          false,
+        );
+        await tester.tapAt(const Offset(5, 50));
+        await app.currentState!.action('Back');
+        await tester.pump();
+        expect(app.currentState!.id, 'C10');
+        expect(bridge.sends, 1);
+        await tester.ensureVisible(confirm);
+        await tester.pump();
+        await capture('submitting');
+        bridge.submitGate!.complete();
+        await settle();
+        expect(state.approvalSubmitting, false);
         expect(app.currentState!.id, 'S06');
         expect(state.receipt!['status'], 'accepted');
         expect(state.receipt!['request_id'], request);
@@ -414,6 +465,14 @@ void main({bool deviceRun = false}) {
         expect(state.approvalPreview, isNull);
         expect(bridge.sends, 2);
         await capture('lost-reply');
+        bridge.lookupFailure = 'RESOURCE_BUSY';
+        await tap('Look Up Receipt');
+        expect(
+          find.text('Another operation is using this resource.'),
+          findsOneWidget,
+        );
+        expect(state.approvalNeedsReceipt, true);
+        bridge.lookupFailure = null;
         await tap('Look Up Receipt');
         expect(app.currentState!.id, 'S06');
         expect(state.receipt!['request_id'], lostRequest);

@@ -134,9 +134,85 @@ class HeldApproval extends ControlsFixture implements ApprovalClient {
   Future<void> discardApproval(ApprovalPreview preview) async {}
 }
 
+class MissingApprovalReceipt extends HeldApproval {
+  MissingApprovalReceipt(this.code);
+  final String code;
+  @override
+  Future<dynamic> call(String method, [Json fields = const {}]) async {
+    if (method == 'get_execution')
+      throw NativeFailure(code, 'No fictional receipt.');
+    return super.call(method, fields);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  for (final refusal in [
+    'APPROVAL_EXPIRED',
+    'APPROVAL_INVALID',
+    'POLICY_DENIED',
+    'MIDEA_DEVICE_NOT_LISTED',
+    'MIDEA_INVENTORY_REQUIRED',
+  ]) {
+    test(
+      'trusted pre-send refusal $refusal releases receipt recovery without replay',
+      () async {
+        final core = HeldApproval();
+        final c = HomeController(core, AccountPreferences());
+        addTearDown(c.dispose);
+        await c.selectDevice(core.device['id']);
+        expect(
+          await c.prepareApproval('vendor.fixture.cycle', 'start', {}, 'lan'),
+          true,
+        );
+        final request = c.approvalRequestId;
+        final confirm = c.confirmApproval();
+        await core.started.future;
+        core.reply.completeError(
+          NativeFailure(refusal, 'Fixture refused before send.'),
+        );
+        expect(await confirm, false);
+        expect(c.approvalNeedsReceipt, false);
+        expect(c.approvalReviewError, same(c.error));
+        expect(c.approvalPreview, isNull);
+        expect(
+          await c.prepareApproval('vendor.fixture.cycle', 'start', {}, 'lan'),
+          true,
+        );
+        expect(c.approvalRequestId, isNot(request));
+        expect(core.sends, 1);
+      },
+    );
+  }
+
+  for (final missing in [
+    'RECEIPT_NOT_FOUND',
+    'NOT_FOUND',
+    'REQUEST_NOT_FOUND',
+  ]) {
+    test(
+      'only the original missing receipt releases approval recovery ($missing)',
+      () async {
+        final core = MissingApprovalReceipt(missing);
+        final c = HomeController(core, AccountPreferences());
+        addTearDown(c.dispose);
+        await c.selectDevice(core.device['id']);
+        await c.prepareApproval('vendor.fixture.cycle', 'start', {}, 'lan');
+        core.failReply = true;
+        core.reply.complete();
+        expect(await c.confirmApproval(), false);
+        expect(c.approvalNeedsReceipt, true);
+        expect(await c.loadReceipt('another-request'), false);
+        expect(c.approvalNeedsReceipt, true);
+        expect(await c.loadReceipt(c.approvalRequestId!), false);
+        expect(c.approvalNeedsReceipt, false);
+        expect(c.approvalReviewError, same(c.error));
+        expect(c.receipt, isNull);
+        expect(core.sends, 1);
+      },
+    );
+  }
   for (final interrupt in ['navigation', 'background-resume']) {
     testWidgets(
       'held write result is recovered without replay after $interrupt',

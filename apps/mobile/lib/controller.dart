@@ -156,6 +156,7 @@ class HomeController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    discardApproval();
     _readEpoch++;
     _deviceOpeningGeneration++;
     stopAutomaticRefresh();
@@ -488,40 +489,40 @@ class HomeController extends ChangeNotifier {
         'Control options do not match this device.',
       );
     }
-    final next = SessionPermission.choices(
+    final choices = SessionPermission.choices(
       inspected,
       trustedApproval: supportsTrustedApproval,
     );
-    if (next.isEmpty) return;
-    final previousIds = _controlPermissions.map((p) => p.identity).toSet();
-    final nextIds = next.map((p) => p.identity).toSet();
-    if (setEquals(previousIds, nextIds)) return;
-    SessionPermission.startup(next);
-    await _replaceControlSession(next);
+    final required = {for (final p in choices) p.identity: p};
+    final previous = {for (final p in _controlPermissions) p.identity: p};
+    if (required.keys.every(previous.containsKey)) return;
+    var next = {...previous, ...required}.values.toList();
+    try {
+      SessionPermission.startup(next);
+    } on StateError {
+      next = required.values.toList();
+      SessionPermission.startup(next);
+    }
+    await _replaceControlSession(next, reloadLocal: false);
     final refreshedEpoch = _readEpoch;
     _requireCurrentDevice(device, refreshedEpoch);
-    if (next.isNotEmpty) {
-      // Opening this device is the bounded, on-demand operation. Refresh only its
-      // account to publish descriptors under the newly configured exact policy.
-      final result =
-          await core.call('refresh_account', {
-                'account_id': connection['account_id'],
-              })
-              as Json;
-      _requireCurrentDevice(device, refreshedEpoch);
-      validateAccountReport(result);
-      final retrieval = result['retrieval'] as Json;
-      if (retrieval['status'] != 'complete') {
-        // Retry must rebuild the policy and refresh; never use stale actions.
-        _controlPermissions = const [];
-        throw NativeFailure(
-          retrieval['error']?['code'] ?? 'INVENTORY_INCOMPLETE',
-          'Device setup did not complete. Open the device again to retry.',
-        );
-      }
-      await loadLocal();
-      _requireCurrentDevice(device, refreshedEpoch);
+    // Refresh just the opened device's account before loading its new descriptors.
+    final result =
+        await core.call('refresh_account', {
+              'account_id': connection['account_id'],
+            })
+            as Json;
+    _requireCurrentDevice(device, refreshedEpoch);
+    validateAccountReport(result);
+    final retrieval = result['retrieval'] as Json;
+    if (retrieval['status'] != 'complete') {
+      throw NativeFailure(
+        retrieval['error']?['code'] ?? 'INVENTORY_INCOMPLETE',
+        'Device setup did not complete. Open the device again to retry.',
+      );
     }
+    await loadLocal();
+    _requireCurrentDevice(device, refreshedEpoch);
     final current =
         await core.call('describe_device', {'device': device}) as Json;
     _requireCurrentDevice(device, refreshedEpoch);
@@ -529,7 +530,10 @@ class HomeController extends ChangeNotifier {
     _controlPermissions = List.unmodifiable(next);
   }
 
-  Future<void> _replaceControlSession(List<SessionPermission> next) async {
+  Future<void> _replaceControlSession(
+    List<SessionPermission> next, {
+    bool reloadLocal = true,
+  }) async {
     cancelPending(preserveDeviceOpening: true);
     final epoch = _readEpoch;
     _coreNeedsReopen = true;
@@ -549,7 +553,7 @@ class HomeController extends ChangeNotifier {
     }
     core = replacement;
     _coreNeedsReopen = false;
-    await loadLocal();
+    if (reloadLocal) await loadLocal();
   }
 
   final LocalPreferences preferences;
@@ -651,8 +655,24 @@ class HomeController extends ChangeNotifier {
     }
   }
 
+  Future<void>? _activePerformWork;
+  bool _currentDestination(int epoch) =>
+      !_disposed && _foreground && epoch == _readEpoch;
   bool busy = false;
   Object? error;
+  Object? _readbackError;
+  bool get isReadbackError => error != null && identical(error, _readbackError);
+  Json? _awaitingReadbackReceipt;
+  bool get showDeviceReceipt {
+    final result = receipt;
+    return result != null &&
+        result['device_id'] == selectedDevice &&
+        !isCommandError &&
+        (['unknown', 'failed', 'partial'].contains(result['status']) ||
+            (result['status'] == 'accepted' &&
+                identical(result, _awaitingReadbackReceipt)));
+  }
+
   Object? _commandError;
   bool get isCommandError => error != null && identical(error, _commandError);
 
@@ -663,8 +683,11 @@ class HomeController extends ChangeNotifier {
     void Function(Object)? onError,
   }) async {
     if (busy) return false;
+    final drained = Completer<void>();
+    _activePerformWork = drained.future;
     busy = true;
     error = null;
+    _readbackError = null;
     final epoch = _readEpoch;
     final generation = _deviceOpeningGeneration;
     var workStarted = false;
@@ -691,15 +714,18 @@ class HomeController extends ChangeNotifier {
       final preparationCurrent =
           !workStarted &&
           publishPreparationError != null &&
-          !_disposed &&
-          _foreground &&
-          generation == _deviceOpeningGeneration &&
           !(e is NativeFailure && e.code == 'CANCELLED') &&
           publishPreparationError();
-      if (preparationCurrent || (publishError?.call() ?? true)) error = e;
+      if (!_disposed &&
+          _foreground &&
+          generation == _deviceOpeningGeneration &&
+          (preparationCurrent || (publishError?.call() ?? true)))
+        error = e;
       return false;
     } finally {
       busy = false;
+      _activePerformWork = null;
+      drained.complete();
       _scheduleAutomaticRefresh();
       if (!_disposed) notifyListeners();
     }
@@ -818,6 +844,7 @@ class HomeController extends ChangeNotifier {
   Future<bool> selectDevice(
     String id, {
     bool readOnOpen = true,
+    bool prepareControls = true,
     Future<void>? waitFor,
   }) {
     final previous = _deviceOpeningWork;
@@ -836,7 +863,8 @@ class HomeController extends ChangeNotifier {
     component = parts.isEmpty ? 'main' : parts.first['id'] as String;
     snapshot = _componentSnapshots[(id, component)];
     deviceLayoutLoading = !_readyDeviceLayouts.contains(id);
-    deviceControlsPreparing = true;
+    deviceControlsPreparing = prepareControls;
+    deviceControlsRecoveryNeeded = false;
     openingComponents.clear();
     openingReadFailure = null;
     error = null;
@@ -871,7 +899,7 @@ class HomeController extends ChangeNotifier {
           }
           description = local;
           _deviceDescriptions[id] = local;
-          if (components.isEmpty) return;
+          if (components.isEmpty || (!readOnOpen && !prepareControls)) return;
           component = components.first['id'] as String;
           snapshot = _componentSnapshots[(id, component)];
           revealAvailableReadings();
@@ -931,6 +959,7 @@ class HomeController extends ChangeNotifier {
           // Terminal read failures also reveal their fallback before setup.
           deviceLayoutLoading = false;
           notifyListeners();
+          if (!prepareControls) return;
           await _prepareDeviceControls(id);
           _deviceDescriptions[id] = description!;
           await _inspectControlPolicies();
@@ -952,6 +981,11 @@ class HomeController extends ChangeNotifier {
         // Retained buttons are presentation only while opening is busy. A
         // failed current-policy check must never enable those retained controls.
         _controlPolicies = null;
+        deviceControlsRecoveryNeeded =
+            _foreground &&
+            error != null &&
+            !(error is NativeFailure &&
+                (error as NativeFailure).code == 'CANCELLED');
         _deviceControlPolicies.remove(id);
         _readyDeviceLayouts.remove(id);
       }
@@ -1016,7 +1050,22 @@ class HomeController extends ChangeNotifier {
     if (componentId == components.first['id']) snapshots[device] = next;
   }
 
-  Future<bool> refresh() {
+  Future<bool> refresh() => _refreshComponent(component);
+
+  Future<bool> readAfterCommand(
+    String capability,
+    Json arguments, {
+    String? componentId,
+  }) => _refreshComponent(
+    componentId ?? component,
+    expected: {
+      for (final entry in arguments.entries)
+        '$capability.${entry.key}': entry.value,
+    },
+  );
+
+  Future<bool> _refreshComponent(String target, {Json? expected}) {
+    final original = receipt;
     final device = selectedDevice;
     int? epoch;
     CoreClient? client;
@@ -1024,7 +1073,27 @@ class HomeController extends ChangeNotifier {
       () async {
         epoch = _readEpoch;
         client = core;
-        await read();
+        await readComponent(target);
+        if (expected != null && identical(receipt, original)) {
+          final observations =
+              componentSnapshot(target)?['observations'] as Map?;
+          final valuesMatch =
+              expected.isNotEmpty &&
+              expected.entries.every(
+                (entry) => observations?[entry.key]?['value'] == entry.value,
+              );
+          _awaitingReadbackReceipt = valuesMatch ? null : original;
+        }
+      },
+      onError: (failure) {
+        if (expected != null &&
+            !_disposed &&
+            _foreground &&
+            (epoch == null || epoch == _readEpoch) &&
+            identical(receipt, original)) {
+          _readbackError = failure;
+          _awaitingReadbackReceipt = original;
+        }
       },
       publishPreparationError: () => selectedDevice == device,
       publishError: () =>
@@ -1300,6 +1369,10 @@ class HomeController extends ChangeNotifier {
   }
 
   ApprovalPreview? approvalPreview;
+  ApprovalPreview? _submittingApproval;
+  bool get approvalSubmitting => _submittingApproval != null;
+  ApprovalPreview? get reviewPreview => approvalPreview ?? _submittingApproval;
+  Object? approvalReviewError;
   Timer? _approvalTimer;
   String? approvalRequestId;
   bool approvalNeedsReceipt = false;
@@ -1387,7 +1460,7 @@ class HomeController extends ChangeNotifier {
       approvalRequestId = preview.command['request_id'] as String;
       _approvalTimer = Timer(preview.remaining, () {
         discardApproval();
-        error = NativeFailure(
+        approvalReviewError = error = NativeFailure(
           'APPROVAL_EXPIRED',
           'Review the command again before confirming.',
         );
@@ -1410,43 +1483,66 @@ class HomeController extends ChangeNotifier {
         selectedDevice == device &&
         component == part &&
         approvalRequestId == request;
-    return perform(() async {
-      final preview = approvalPreview;
-      final trusted = approvalClient;
-      if (preview == null ||
-          preview.remaining == Duration.zero ||
-          trusted == null ||
-          preview.command['request_id'] != request ||
-          preview.command['device_id'] != device ||
-          preview.command['component_id'] != part) {
-        discardApproval();
-        throw NativeFailure('APPROVAL_INVALID', 'Review a new confirmation.');
-      }
-      // Consume UI consent before awaiting. A failed/uncertain call is never replayed.
-      approvalPreview = null;
-      _approvalTimer?.cancel();
-      _approvalTimer = null;
-      receipt = null;
-      approvalNeedsReceipt = true;
-      try {
-        final result = await trusted.executeApproved(preview);
-        if (!current())
-          throw NativeFailure(
-            'CANCELLED',
-            'Confirmation result was interrupted.',
-          );
-        if (result['request_id'] != request || result['device_id'] != device) {
-          throw NativeFailure(
-            'STATE_UNAVAILABLE',
-            'Confirmation result did not match.',
-          );
+    return perform(
+      () async {
+        final preview = approvalPreview;
+        final trusted = approvalClient;
+        if (preview != null && preview.remaining == Duration.zero) {
+          discardApproval();
+          throw NativeFailure('APPROVAL_EXPIRED', 'Review a new confirmation.');
         }
-        receipt = result;
-        approvalNeedsReceipt = false;
-      } catch (_) {
-        rethrow;
-      }
-    }, publishError: current);
+        if (preview == null ||
+            trusted == null ||
+            preview.command['request_id'] != request ||
+            preview.command['device_id'] != device ||
+            preview.command['component_id'] != part) {
+          discardApproval();
+          throw NativeFailure('APPROVAL_INVALID', 'Review a new confirmation.');
+        }
+        // Consume UI consent before awaiting. A failed/uncertain call is never replayed.
+        approvalPreview = null;
+        _approvalTimer?.cancel();
+        _approvalTimer = null;
+        receipt = null;
+        approvalNeedsReceipt = true;
+        _submittingApproval = preview;
+        notifyListeners();
+        try {
+          final result = await trusted.executeApproved(preview);
+          if (!current())
+            throw NativeFailure(
+              'CANCELLED',
+              'Confirmation result was interrupted.',
+            );
+          if (result['request_id'] != request ||
+              result['device_id'] != device) {
+            throw NativeFailure(
+              'STATE_UNAVAILABLE',
+              'Confirmation result did not match.',
+            );
+          }
+          receipt = result;
+          approvalNeedsReceipt = false;
+        } on NativeFailure catch (failure) {
+          if (current() &&
+              const {
+                'APPROVAL_EXPIRED',
+                'APPROVAL_INVALID',
+                'POLICY_DENIED',
+                'MIDEA_DEVICE_NOT_LISTED',
+                'MIDEA_INVENTORY_REQUIRED',
+              }.contains(failure.code))
+            approvalNeedsReceipt = false;
+          rethrow;
+        } finally {
+          _submittingApproval = null;
+        }
+      },
+      publishError: current,
+      onError: (failure) {
+        if (current()) approvalReviewError = failure;
+      },
+    );
   }
 
   Future<bool> execute(
@@ -1457,6 +1553,8 @@ class HomeController extends ChangeNotifier {
   }) async {
     if (busy) return false;
     _commandError = null;
+    receipt = null;
+    _awaitingReadbackReceipt = null;
     int? operationEpoch;
     CoreClient? operationClient;
     String? operationDevice;
@@ -1631,9 +1729,16 @@ class HomeController extends ChangeNotifier {
     accountNeedsReload = false;
   }
 
-  Future<bool> loadAccounts() => perform(reloadAccountViews);
+  Future<bool> loadAccounts() async {
+    final epoch = _readEpoch, pending = _activePerformWork;
+    if (pending != null) await pending;
+    if (!_currentDestination(epoch)) return false;
+    return perform(reloadAccountViews);
+  }
+
   Future<bool> selectAccount(String id) async {
-    final previous = _deviceOpeningWork;
+    if (_disposed || !_foreground) return false;
+    final previous = _activePerformWork, epoch = _readEpoch;
     selectedAccount = id;
     accountInventory = null;
     accountConflicts = null;
@@ -1643,18 +1748,19 @@ class HomeController extends ChangeNotifier {
     accountRemoval = null;
     removalScope = null;
     notifyListeners();
-    final epoch = _readEpoch;
     if (previous != null) await previous;
-    if (!_foreground || epoch != _readEpoch || selectedAccount != id) {
+    if (!_currentDestination(epoch) || selectedAccount != id) {
       return false;
     }
+    int? operationEpoch;
     return perform(
       () async {
+        operationEpoch = _readEpoch;
         final client = core;
         final details =
             await client.call('get_account', {'account_id': id}) as Json;
         if (!_foreground ||
-            epoch != _readEpoch ||
+            operationEpoch != _readEpoch ||
             client != core ||
             selectedAccount != id ||
             details['account']?['id'] != id) {
@@ -1663,7 +1769,8 @@ class HomeController extends ChangeNotifier {
         accountDetails = details;
       },
       publishError: () =>
-          _foreground && epoch == _readEpoch && selectedAccount == id,
+          _foreground && operationEpoch == _readEpoch && selectedAccount == id,
+      publishPreparationError: () => selectedAccount == id,
     );
   }
 
@@ -2001,17 +2108,8 @@ class HomeController extends ChangeNotifier {
   }
 
   Future<bool> loadHistory({bool deviceOnly = false}) async {
-    if (busy || !_foreground) {
-      if (historyState != LocalLoadState.loading) {
-        historyState = LocalLoadState.failed;
-        historyLoadError = NativeFailure(
-          'STATE_UNAVAILABLE',
-          'History is not ready.',
-        );
-        if (!_disposed) notifyListeners();
-      }
-      return false;
-    }
+    if (_disposed || !_foreground) return false;
+    final pending = _activePerformWork, destinationEpoch = _readEpoch;
     final device = selectedDevice;
     final generation = _deviceOpeningGeneration;
     final request = ++_historyLoadGeneration;
@@ -2021,6 +2119,10 @@ class HomeController extends ChangeNotifier {
     historyState = LocalLoadState.loading;
     historyLoadError = null;
     notifyListeners();
+    if (pending != null) await pending;
+    if (!_currentDestination(destinationEpoch) ||
+        request != _historyLoadGeneration)
+      return false;
     final success = await perform(
       () async {
         epoch = _readEpoch;
@@ -2153,6 +2255,7 @@ class HomeController extends ChangeNotifier {
   }
 
   Future<bool> loadReceipt(String id) {
+    final generation = _deviceOpeningGeneration;
     int? epoch;
     CoreClient? client;
     bool current() =>
@@ -2161,13 +2264,40 @@ class HomeController extends ChangeNotifier {
       () async {
         epoch = _readEpoch;
         client = core;
-        final result =
-            await client!.call('get_execution', {'request_id': id}) as Json;
+        final Json result;
+        try {
+          result =
+              await client!.call('get_execution', {'request_id': id}) as Json;
+        } on NativeFailure catch (failure) {
+          if (failure.code == 'NOT_FOUND' ||
+              failure.code == 'RECEIPT_NOT_FOUND') {
+            throw NativeFailure(
+              'REQUEST_NOT_FOUND',
+              'No receipt was found for this request.',
+            );
+          }
+          rethrow;
+        }
         if (!current())
           throw NativeFailure('CANCELLED', 'Receipt loading was cancelled.');
         if (result['request_id'] != id)
           throw NativeFailure('STATE_UNAVAILABLE', 'Receipt did not match.');
         receipt = result;
+        if (approvalRequestId == id) approvalNeedsReceipt = false;
+      },
+      onError: (failure) {
+        if (!approvalNeedsReceipt ||
+            approvalRequestId != id ||
+            generation != _deviceOpeningGeneration ||
+            !_foreground ||
+            _disposed)
+          return;
+        approvalReviewError = failure;
+        if (current() &&
+            failure is NativeFailure &&
+            failure.code == 'REQUEST_NOT_FOUND') {
+          approvalNeedsReceipt = false;
+        }
       },
       publishError: current,
       publishPreparationError: () => true,
@@ -2175,17 +2305,8 @@ class HomeController extends ChangeNotifier {
   }
 
   Future<bool> loadDiagnostics() async {
-    if (busy || !_foreground) {
-      if (diagnosticsState != LocalLoadState.loading) {
-        diagnosticsState = LocalLoadState.failed;
-        diagnosticsLoadError = NativeFailure(
-          'STATE_UNAVAILABLE',
-          'Diagnostics are not ready.',
-        );
-        if (!_disposed) notifyListeners();
-      }
-      return false;
-    }
+    if (_disposed || !_foreground) return false;
+    final pending = _activePerformWork, destinationEpoch = _readEpoch;
     final generation = _deviceOpeningGeneration;
     final request = ++_diagnosticsLoadGeneration;
     int? epoch;
@@ -2195,6 +2316,10 @@ class HomeController extends ChangeNotifier {
     diagnosticsState = LocalLoadState.loading;
     diagnosticsLoadError = null;
     notifyListeners();
+    if (pending != null) await pending;
+    if (!_currentDestination(destinationEpoch) ||
+        request != _diagnosticsLoadGeneration)
+      return false;
     final success = await perform(
       () async {
         epoch = _readEpoch;
@@ -2232,10 +2357,11 @@ class HomeController extends ChangeNotifier {
       perform(() => preferences.save(changes));
 
   Future<void> saveRootPreference(String root) async {
+    final epoch = _readEpoch;
     try {
       await preferences.save({'root': root});
     } catch (failure) {
-      if (!_disposed && _foreground) {
+      if (_currentDestination(epoch)) {
         error = failure;
         notifyListeners();
       }

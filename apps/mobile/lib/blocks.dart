@@ -1588,6 +1588,12 @@ class DeviceTile extends StatelessWidget {
         ),
       ),
     );
+    Widget powerShortcut() => GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onTap: powerEnabled ? null : () {},
+      child: power(),
+    );
     if (compact) {
       final showPower = presentation?.showPower ?? (kind != 'sensor');
       final title = data == null ? d[0] : LiteralText(d[0]);
@@ -1619,15 +1625,7 @@ class DeviceTile extends StatelessWidget {
                           child: CardDeviceIcon(kind),
                         ),
                         const Spacer(),
-                        if (showPower)
-                          GestureDetector(
-                            // A disabled shortcut must not fall through to the
-                            // surrounding card's navigation gesture.
-                            behavior: HitTestBehavior.opaque,
-                            excludeFromSemantics: true,
-                            onTap: powerEnabled ? null : () {},
-                            child: power(),
-                          ),
+                        if (showPower) powerShortcut(),
                       ],
                     ),
                     const SizedBox(height: 8),
@@ -1834,7 +1832,7 @@ class DeviceTile extends StatelessWidget {
             Positioned(
               right: large ? 14 : 8,
               bottom: large ? 15 : 19,
-              child: power(),
+              child: powerShortcut(),
             ),
           Positioned(
             right: 0,

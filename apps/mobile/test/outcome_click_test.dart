@@ -82,10 +82,9 @@ void main() {
         await tester.runAsync(() => tester.tap(power));
         await settle();
         expect(app.currentState!.id, 'C01');
+        expect(find.text(outcomeLabel(scenario.value)), findsOneWidget);
         if (scenario.value == 'accepted') {
-          expect(find.text('Accepted'), findsNothing);
-        } else {
-          expect(find.text(outcomeLabel(scenario.value)), findsOneWidget);
+          expect(find.text(outcomeSummary('accepted')), findsOneWidget);
         }
         expect(controller.receipt!['status'], scenario.value);
         expect(

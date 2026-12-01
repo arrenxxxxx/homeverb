@@ -99,7 +99,106 @@ class PermissionCore extends AccountFixture {
   }
 }
 
+class MultiDevicePermissions extends PermissionCore {
+  MultiDevicePermissions(super.inspected);
+
+  @override
+  Future<dynamic> call(String method, [Json fields = const {}]) async {
+    final result = await super.call(method, fields);
+    if (method == 'inspect_control_options') {
+      return {...result as Json, 'device_id': fields['device_id']};
+    }
+    if (method == 'describe_device') {
+      return {
+        ...result as Json,
+        'device': {...result['device'] as Json, 'id': fields['device']},
+      };
+    }
+    return result;
+  }
+}
+
 void main() {
+  test(
+    'device permissions accumulate until the startup field reaches its limit',
+    () async {
+      final options = inspection();
+      // Exercise the 64-entry fan limit using the actual reviewed option set.
+      options['options'].removeWhere((o) => o['action'] != 'set_fan_speed');
+      final perDevice = SessionPermission.choices(options).length;
+      expect(perDevice, greaterThan(1));
+      final capacity = 64 ~/ perDevice;
+      final sessions = [MultiDevicePermissions(options)];
+      final starts = <List<SessionPermission>>[];
+      final c = HomeController(
+        sessions.first,
+        AccountPreferences(),
+        reopen: (grants) async {
+          starts.add(grants);
+          sessions.add(MultiDevicePermissions(options));
+          return sessions.last;
+        },
+      );
+      addTearDown(c.dispose);
+      for (var i = 0; i < capacity; i++) {
+        expect(await c.selectDevice('fixture-$i'), true);
+        expect(
+          starts.last.map((p) => p.identity).toSet(),
+          hasLength(perDevice * (i + 1)),
+        );
+        expect(
+          sessions.last.requests.where(
+            (r) => r['method'] == 'list_device_cards',
+          ),
+          hasLength(1),
+        );
+        expect(
+          sessions.last.requests.where((r) => r['method'] == 'refresh_account'),
+          hasLength(1),
+        );
+      }
+      final current = sessions.last;
+      current.requests.clear();
+      expect(await c.selectDevice('fixture-0', readOnOpen: false), true);
+      expect(starts, hasLength(capacity));
+      expect(current.closed, false);
+      expect(
+        current.requests.where((r) => r['method'] == 'refresh_account'),
+        isEmpty,
+      );
+      expect(await c.selectDevice('fixture-overflow'), true);
+      expect(starts.last.map((p) => p.device).toSet(), {'fixture-overflow'});
+      expect(starts.last, hasLength(perDevice));
+    },
+  );
+
+  testWidgets('device menu opens only local metadata', (tester) async {
+    final options = inspection(), core = PermissionCore(options);
+    var opens = 0;
+    final c = HomeController(
+      core,
+      AccountPreferences(),
+      reopen: (_) async {
+        opens++;
+        return PermissionCore(options);
+      },
+    );
+    final app = GlobalKey<NativeAppState>();
+    final catalog = (await tester.runAsync(ScreenCatalog.load))!;
+    await tester.pumpWidget(
+      NativeApp(key: app, catalog: catalog, controller: c),
+    );
+    await tester.pumpAndSettle();
+    core.requests.clear();
+    await app.currentState!.action('menu:${options['device_id']}');
+    await tester.pumpAndSettle();
+    expect(app.currentState!.id, 'D05');
+    expect(c.selectedDevice, options['device_id']);
+    expect(core.requests.map((r) => r['method']), ['describe_device']);
+    expect(opens, 0);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   test(
     'optional AC startup permissions retain exact independent feature values',
     () {

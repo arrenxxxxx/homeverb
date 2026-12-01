@@ -215,15 +215,8 @@ class CompartmentControls extends StatelessWidget {
   onComponentAction;
   final String? pendingComponent, outcomeComponent;
 
-  bool get _showReceipt {
-    final receipt = controller.receipt;
-    return pendingComponent == null &&
-        !controller.isCommandError &&
-        receipt != null &&
-        receipt['device_id'] == controller.selectedDevice &&
-        (['unknown', 'failed', 'partial'].contains(receipt['status']) ||
-            (receipt['status'] == 'accepted' && controller.error != null));
-  }
+  bool get _showReceipt =>
+      pendingComponent == null && controller.showDeviceReceipt;
 
   Widget _receiptFeedback() => Padding(
     padding: const EdgeInsets.symmetric(vertical: 8),
@@ -256,26 +249,28 @@ class CompartmentControls extends StatelessWidget {
           ],
         );
 
-  bool get _readOnly => !controller.components.any(
-    (part) => controller
-        .capabilitiesFor(part['id'] as String)
-        .any(
-          (capability) => (capability['actions'] as Json).entries.any(
-            (entry) =>
-                controller.hasControlAction(
-                  capability['id'] as String,
-                  entry.key,
-                  componentId: part['id'] as String,
-                ) &&
-                actionUnavailable(
-                      capability,
-                      entry.value as Json,
-                      trustedApproval: controller.supportsTrustedApproval,
-                    ) ==
-                    null,
-          ),
-        ),
-  );
+  bool get _readOnly =>
+      !controller.deviceControlsPreparing &&
+      !controller.components.any(
+        (part) => controller
+            .capabilitiesFor(part['id'] as String)
+            .any(
+              (capability) => (capability['actions'] as Json).entries.any(
+                (entry) =>
+                    controller.hasControlAction(
+                      capability['id'] as String,
+                      entry.key,
+                      componentId: part['id'] as String,
+                    ) &&
+                    actionUnavailable(
+                          capability,
+                          entry.value as Json,
+                          trustedApproval: controller.supportsTrustedApproval,
+                        ) ==
+                        null,
+              ),
+            ),
+      );
 
   Widget _readOnlyOverview(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -563,7 +558,8 @@ class CompartmentControls extends StatelessWidget {
             capability['id'] == 'climate' && entry.key == 'target_temperature';
         if (isTarget && direct && step != null) {
           num? stepCandidate(int direction) {
-            if (controller.busy ||
+            if (pendingComponent != null ||
+                controller.busy ||
                 target is! num ||
                 !_inlineArgumentSupported(
                   parameters!,

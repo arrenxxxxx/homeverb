@@ -486,6 +486,7 @@ void main({bool deviceRun = false}) {
         picker.fail = true;
         await tap('Export Redacted Report');
         expect((controller.error as NativeFailure).code, 'EXPORT_FAILED');
+        expect(find.text('The report could not be saved.'), findsOneWidget);
         expect(File(picker.path!).readAsStringSync(), exact);
         picker.fail = false;
         await tap('Export Redacted Report');

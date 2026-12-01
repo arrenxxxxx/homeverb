@@ -9,12 +9,15 @@ import 'skin.dart';
 class ApprovalReview extends StatelessWidget {
   const ApprovalReview({
     required this.preview,
+    this.busy = false,
+    this.submitting = false,
     required this.labels,
     required this.onConfirm,
     required this.onCancel,
     super.key,
   });
   final ApprovalPreview preview;
+  final bool busy, submitting;
   final Map<String, String> labels;
   final VoidCallback onConfirm, onCancel;
 
@@ -105,8 +108,13 @@ class ApprovalReview extends StatelessWidget {
           'All listed arguments are explicitly set. Preparation sends nothing and does not check live preconditions. Confirmation executes once; an uncertain result must not be repeated automatically.',
         ),
         const SizedBox(height: 16),
-        ActionButton('Confirm Command', onPressed: onConfirm),
-        ActionButton('Cancel', style: 'secondary', onPressed: onCancel),
+        if (submitting) const OperationProgress(),
+        ActionButton('Confirm Command', onPressed: busy ? null : onConfirm),
+        ActionButton(
+          'Cancel',
+          style: 'secondary',
+          onPressed: busy ? null : onCancel,
+        ),
       ],
     );
   }

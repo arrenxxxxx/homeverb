@@ -8,6 +8,7 @@ import 'package:homeverb_mobile/device_typography.dart';
 import 'package:homeverb_mobile/preferences.dart';
 import 'package:homeverb_mobile/skin.dart';
 
+import 'dishwasher_readings_test.dart' show GxDishwasherFixture;
 import 'device_detail_controls_test.dart' show DishwasherFixture, dishwasher;
 
 void main() {
@@ -80,6 +81,47 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('normalized paused cycle admits resume at render and tap time', (
+    tester,
+  ) async {
+    final core = GxDishwasherFixture();
+    core.capabilities.first['actions'] =
+        DishwasherFixture().capabilities.first['actions'];
+    core.observations['$dishwasher.work_status'] = 'power_off';
+    final c = HomeController(core, LocalPreferences.memory());
+    addTearDown(c.dispose);
+    final calls = <String>[];
+    await c.selectDevice(core.device['id']);
+    Widget panel() => MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: DishwasherPanel(controller: c, onAction: calls.add),
+        ),
+      ),
+    );
+    await tester.pumpWidget(panel());
+    final resume = find.byKey(const ValueKey('control:0:resume_cycle'));
+    await tester.ensureVisible(resume);
+    await tester.tap(resume);
+    expect(calls, ['control:0:resume_cycle']);
+    final callback = tester.widget<ActionButton>(resume).onPressed!;
+    c.snapshot!['observations']['$dishwasher.details.cycle_state']['value'] =
+        'power_off';
+    callback();
+    expect(calls, hasLength(1));
+    core.allowed = false;
+    await c.selectDevice(core.device['id']);
+    for (final preparing in [true, false]) {
+      c.deviceControlsPreparing = preparing;
+      await tester.pumpWidget(panel());
+      expect(
+        find.text(
+          'No controls are allowed for this device on this connection.',
+        ),
+        preparing ? findsNothing : findsOneWidget,
+      );
+    }
+  });
   for (final scenario in [
     ('work', null, 'pause_cycle'),
     ('work', 'pause', 'resume_cycle'),

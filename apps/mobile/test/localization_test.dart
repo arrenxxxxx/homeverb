@@ -21,6 +21,46 @@ void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.enUs));
   tearDown(() => LocaleSettings.setLocale(AppLocale.enUs));
 
+  testWidgets('operational failures use their canonical copy in both locales', (
+    tester,
+  ) async {
+    for (final locale in [AppLocale.enUs, AppLocale.zhCn]) {
+      await LocaleSettings.setLocale(locale);
+      final canonical =
+          jsonDecode(
+                File(
+                  '../../packages/presentation/locales/${locale.languageTag}.json',
+                ).readAsStringSync(),
+              )
+              as Map;
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: Builder(
+            builder: (context) {
+              for (final code in [
+                'BUSY',
+                'RESOURCE_BUSY',
+                'DEADLINE_EXCEEDED',
+                'STATE_UNAVAILABLE',
+                'CAPABILITY_UNSUPPORTED',
+                'INVENTORY_INCOMPLETE',
+                'APPROVAL_UNAVAILABLE',
+                'MIDEA_REQUEST_FAILED',
+                'EXPORT_FAILED',
+              ]) {
+                expect(
+                  friendlyError(context, NativeFailure(code, 'Private detail')),
+                  canonical['error.$code'],
+                );
+              }
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+    }
+  });
+
   test('appearance source tokens resolve in both supported languages', () {
     const sources = {
       'mobile.appearance': 'Appearance',

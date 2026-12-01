@@ -407,29 +407,6 @@ class _DishwasherPanelState extends State<DishwasherPanel> {
         c.selectedDevice == renderedDevice &&
         c.component == renderedSelection &&
         identical(c.componentCapability(component, id), cap);
-    bool currentStateAllows(String action) {
-      final work = c.componentSnapshot(
-        component,
-      )?['observations']?['$id.work_status']?['value'];
-      final operation = c.componentSnapshot(
-        component,
-      )?['observations']?['$id.operator']?['value'];
-      final isPaused = work == 'work' && operation == 'pause';
-      final isRunning =
-          work == 'work' &&
-          (operation == null || operation == '' || operation == 'start');
-      final isIdle = ['power_on', 'power_off', 'cancel'].contains(work);
-      return switch (action) {
-        'start_cycle' => isIdle,
-        'pause_cycle' => isRunning,
-        'resume_cycle' => isPaused,
-        'cancel_cycle' => isRunning || isPaused,
-        'power_on' => work == 'power_off',
-        'power_off' => isIdle && work != 'power_off',
-        _ => false,
-      };
-    }
-
     Json? detailObservation(String key) => details == null
         ? null
         : c.componentSnapshot(component)?['observations']?['$detailsId.$key']
@@ -443,6 +420,28 @@ class _DishwasherPanelState extends State<DishwasherPanel> {
     Json? observation(String key) =>
         detailObservation(detailKey(key)) ??
         c.componentSnapshot(component)?['observations']?['$id.$key'] as Json?;
+    Object? workStatus() => observation('work_status')?['value'];
+    Object? workOperator() => observation('operator')?['value'];
+    bool isPaused() =>
+        (detailObservation('cycle_state') != null &&
+            workStatus() == 'work_pause') ||
+        (workStatus() == 'work' && workOperator() == 'pause');
+    bool isRunning() =>
+        workStatus() == 'work' && [null, '', 'start'].contains(workOperator());
+    bool currentStateAllows(String action) {
+      final work = workStatus();
+      final idle = ['power_on', 'power_off', 'cancel'].contains(work);
+      return switch (action) {
+        'start_cycle' => idle,
+        'pause_cycle' => isRunning(),
+        'resume_cycle' => isPaused(),
+        'cancel_cycle' => isRunning() || isPaused(),
+        'power_on' => work == 'power_off',
+        'power_off' => idle && work != 'power_off',
+        _ => false,
+      };
+    }
+
     Object display(String key) {
       final value = observation(key)?['value'];
       if (value == null) return '—';
@@ -506,14 +505,8 @@ class _DishwasherPanelState extends State<DishwasherPanel> {
       );
     }
 
-    final status = observation('work_status')?['value'];
-    final operator = observation('operator')?['value'];
-    final paused =
-        (detailObservation('cycle_state') != null && status == 'work_pause') ||
-        (status == 'work' && operator == 'pause');
-    final running =
-        status == 'work' &&
-        (operator == null || operator == '' || operator == 'start');
+    final status = workStatus();
+    final paused = isPaused(), running = isRunning();
     final idle = ['power_on', 'power_off', 'cancel'].contains(status);
     final phaseLabel = sourceForKey('$detailsId.cycle_state.$status');
     final known =
@@ -801,7 +794,7 @@ class _DishwasherPanelState extends State<DishwasherPanel> {
             'Controls are not connected for this model yet. Available readings are shown below.',
             color: muted,
           )
-        else if (!actions.keys.any(admitted))
+        else if (!c.deviceControlsPreparing && !actions.keys.any(admitted))
           const Copy(
             'No controls are allowed for this device on this connection.',
             color: muted,

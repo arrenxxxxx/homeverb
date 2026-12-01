@@ -123,6 +123,27 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 	/// en-US: 'Return to the foreground to start an operation.'
 	String get errorHOSTBACKGROUND => 'Return to the foreground to start an operation.';
 
+	/// en-US: 'Another operation is in progress.'
+	String get errorBUSY => 'Another operation is in progress.';
+
+	/// en-US: 'The operation timed out.'
+	String get errorDEADLINEEXCEEDED => 'The operation timed out.';
+
+	/// en-US: 'The requested state is unavailable.'
+	String get errorSTATEUNAVAILABLE => 'The requested state is unavailable.';
+
+	/// en-US: 'This device does not support this action.'
+	String get errorCAPABILITYUNSUPPORTED => 'This device does not support this action.';
+
+	/// en-US: 'The device list is incomplete.'
+	String get errorINVENTORYINCOMPLETE => 'The device list is incomplete.';
+
+	/// en-US: 'Trusted confirmation is unavailable.'
+	String get errorAPPROVALUNAVAILABLE => 'Trusted confirmation is unavailable.';
+
+	/// en-US: 'The report could not be saved.'
+	String get errorEXPORTFAILED => 'The report could not be saved.';
+
 	/// en-US: 'Another operation is using this resource.'
 	String get errorRESOURCEBUSY => 'Another operation is using this resource.';
 

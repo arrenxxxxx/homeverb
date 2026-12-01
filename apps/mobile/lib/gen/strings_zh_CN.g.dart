@@ -62,6 +62,13 @@ class TranslationsZhCn extends Translations with BaseTranslations<AppLocale, Tra
 	@override String get errorINVALIDARGUMENT => '\u8bf7\u6839\u636e\u6b64\u8bbe\u5907\u652f\u6301\u7684\u80fd\u529b\u68c0\u67e5\u53c2\u6570\u3002';
 	@override String get errorPOLICYDENIED => '\u6b64\u64cd\u4f5c\u9700\u8981\u901a\u8fc7\u53ef\u4fe1\u7528\u6237\u754c\u9762\u6388\u6743\u3002';
 	@override String get errorHOSTBACKGROUND => '\u8bf7\u8fd4\u56de\u524d\u53f0\u540e\u518d\u5f00\u59cb\u64cd\u4f5c\u3002';
+	@override String get errorBUSY => '\u53e6\u4e00\u9879\u64cd\u4f5c\u6b63\u5728\u8fdb\u884c\u4e2d\u3002';
+	@override String get errorDEADLINEEXCEEDED => '\u64cd\u4f5c\u8d85\u65f6\u3002';
+	@override String get errorSTATEUNAVAILABLE => '\u6682\u65f6\u65e0\u6cd5\u83b7\u53d6\u6240\u9700\u72b6\u6001\u3002';
+	@override String get errorCAPABILITYUNSUPPORTED => '\u6b64\u8bbe\u5907\u4e0d\u652f\u6301\u8fd9\u9879\u64cd\u4f5c\u3002';
+	@override String get errorINVENTORYINCOMPLETE => '\u8bbe\u5907\u5217\u8868\u5c1a\u4e0d\u5b8c\u6574\u3002';
+	@override String get errorAPPROVALUNAVAILABLE => '\u6682\u65f6\u65e0\u6cd5\u8fdb\u884c\u53d7\u4fe1\u4efb\u7684\u786e\u8ba4\u3002';
+	@override String get errorEXPORTFAILED => '\u65e0\u6cd5\u4fdd\u5b58\u62a5\u544a\u3002';
 	@override String get errorRESOURCEBUSY => '\u5176\u4ed6\u64cd\u4f5c\u6b63\u5728\u4f7f\u7528\u6b64\u8d44\u6e90\u3002';
 	@override String get errorWRITEOUTCOMEUNKNOWN => '\u518d\u6b21\u64cd\u4f5c\u524d\uff0c\u8bf7\u5148\u5237\u65b0\u8bbe\u5907\u72b6\u6001\u3002';
 	@override String errorGeneric({required Object code}) => '\u64cd\u4f5c\u672a\u80fd\u5b8c\u6210\uff0c\u9519\u8bef\u7801\uff1a${code}';

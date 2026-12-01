@@ -270,12 +270,14 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
     String target, {
     bool back = false,
     bool preservePending = false,
+    String? accountId,
   }) async {
     if (!mounted) return;
     feedback.clear();
     final deviceHistory = ['C01', 'C08', 'D06'].contains(id);
     if (id == 'D03') savedSearch = c.search;
     if (!preservePending) c.cancelPending();
+    c.error = null;
     setState(() {
       navigation++;
       receiptParents.clear();
@@ -290,6 +292,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
     if (['D01', 'P01', 'S01'].contains(target)) {
       unawaited(c.saveRootPreference(target));
     }
+    if (target == 'P09' && accountId != null) await c.selectAccount(accountId);
     if (target == 'P01' && c.supports('list_accounts')) await c.loadAccounts();
     if (target == 'S05') {
       historyForDevice = deviceHistory;
@@ -323,13 +326,15 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
         device == c.selectedDevice &&
         component == c.component) {
       // One foreground read updates observations; it never changes the receipt.
-      await c.refresh();
+      await c.readAfterCommand(capability, arguments);
       if (mounted &&
           epoch == navigation &&
           id == 'D01' &&
+          device == c.selectedDevice &&
+          component == c.component &&
           c.isForeground &&
           foreground == activityEpoch &&
-          !['accepted', 'verified'].contains(c.receipt?['status'])) {
+          c.showDeviceReceipt) {
         final context = navigator.currentContext;
         final receipt = c.receipt;
         if (context != null)
@@ -413,7 +418,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
       outcomeDevice = device;
       outcomeRequest = c.receipt?['request_id'] as String?;
       // Read back only; a retained accepted or unknown receipt is never replayed.
-      await c.perform(() => c.readComponent(component));
+      await c.readAfterCommand(capability, arguments, componentId: component);
     } finally {
       if (mounted) setState(() => pendingComponent = null);
     }
@@ -484,6 +489,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
         label == 'Cancel' ||
         label == 'Close' ||
         label == 'Not Now') {
+      if (id == 'C10' && c.approvalSubmitting) return;
       if (onAccountDetails && accountEditor != null) {
         setAccountEditor(null);
         return;
@@ -498,8 +504,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
     }
     if (label.startsWith('account:')) {
       final account = label.substring('account:'.length);
-      await go('P09');
-      if (mounted && c.isForeground) await c.selectAccount(account);
+      await go('P09', accountId: account);
       return;
     }
     if (label.startsWith('rename-account:')) {
@@ -929,6 +934,8 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
         if (!mounted || !c.isForeground) return;
         await c.selectDevice(
           device,
+          readOnOpen: !label.startsWith('menu:'),
+          prepareControls: !label.startsWith('menu:'),
           waitFor: powerToDrain ?? refreshToDrain?.then<void>((_) {}),
         );
         return;
@@ -1341,6 +1348,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
 
   Future<void> export() async {
     if (c.diagnostics == null || c.busy || exporting) return;
+    final epoch = navigation, activity = activityEpoch;
     exporting = true;
     c.error = null;
     changed();
@@ -1363,6 +1371,11 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
         name: 'homeverb-diagnostics.json',
       ).saveTo(location.path);
     } catch (_) {
+      if (!mounted ||
+          epoch != navigation ||
+          activity != activityEpoch ||
+          !c.isForeground)
+        return;
       c.error = NativeFailure(
         'EXPORT_FAILED',
         'Could not save the previewed report.',
@@ -1760,14 +1773,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
               ],
             ],
           ...describedControls(c),
-          if (c.receipt?['device_id'] == c.selectedDevice &&
-              ([
-                    'unknown',
-                    'failed',
-                    'partial',
-                  ].contains(c.receipt?['status']) ||
-                  (c.receipt?['status'] == 'accepted' && c.error != null)) &&
-              !c.isCommandError)
+          if (c.showDeviceReceipt)
             [
               'widget',
               FeedbackNotice(
@@ -2484,7 +2490,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
     }
     if (id == 'C10' && actionCapability != null && actionName != null) {
       final epoch = navigation;
-      if (c.approvalNeedsReceipt) {
+      if (c.approvalNeedsReceipt && !c.approvalSubmitting) {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -2504,7 +2510,6 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
                       if (await c.loadReceipt(c.approvalRequestId!) &&
                           mounted &&
                           epoch == navigation) {
-                        c.approvalNeedsReceipt = false;
                         await go('S06');
                       }
                     },
@@ -2517,9 +2522,11 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
           ],
         );
       }
-      if (c.approvalPreview case final preview?) {
+      if (c.reviewPreview case final preview?) {
         return ApprovalReview(
           preview: preview,
+          busy: c.busy,
+          submitting: c.approvalSubmitting,
           labels: widget.catalog.labels,
           onCancel: () => action('Cancel'),
           onConfirm: () async {
@@ -2894,7 +2901,9 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final content = special();
     Widget withRecovery(Widget child) =>
-        c.deviceControlsRecoveryNeeded && ['C01', 'C08'].contains(id)
+        child is! DeviceLoading &&
+            c.deviceControlsRecoveryNeeded &&
+            ['C01', 'C08'].contains(id)
         ? Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -2937,13 +2946,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
                   busy: false,
                   error:
                       identical(c.error, hiddenTransientError) ||
-                          (c.receipt?['device_id'] == c.selectedDevice &&
-                              [
-                                'accepted',
-                                'unknown',
-                              ].contains(c.receipt?['status']) &&
-                              c.error != null &&
-                              !c.isCommandError)
+                          c.isReadbackError
                       ? null
                       : c.error,
                   child: withRecovery(content!),
@@ -2963,6 +2966,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
                   values: values,
                   onChanged: changed,
                   busy: c.busy,
+                  dismissible: id != 'C10' || !c.approvalSubmitting,
                   showOperationProgress:
                       content is! ClimateControls &&
                       !c.openingDevice &&
@@ -2974,18 +2978,14 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
                       id != 'S07' &&
                       !showingSignIn,
                   error:
-                      (id == 'C10' && actionCapability != null) ||
+                      (id == 'C10' &&
+                              actionCapability != null &&
+                              !identical(c.approvalReviewError, c.error)) ||
                           id == 'S05' ||
-                          id == 'S07' ||
+                          (id == 'S07' &&
+                              c.diagnosticsState != LocalLoadState.ready) ||
                           showingSignIn ||
-                          (id == 'C01' &&
-                              c.receipt?['device_id'] == c.selectedDevice &&
-                              [
-                                'accepted',
-                                'unknown',
-                              ].contains(c.receipt?['status']) &&
-                              c.error != null &&
-                              !c.isCommandError) ||
+                          c.isReadbackError ||
                           identical(c.error, hiddenTransientError)
                       ? null
                       : c.error,

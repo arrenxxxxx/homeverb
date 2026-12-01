@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:homeverb_mobile/controller.dart';
 import 'package:homeverb_mobile/device_detail_controls.dart';
 import 'package:homeverb_mobile/native_client.dart';
 import 'package:homeverb_mobile/preferences.dart';
+import 'package:homeverb_mobile/skin.dart';
 
 import 'component_test.dart' show CompartmentFixture;
 import 'controls_test.dart' show ControlsFixture, capability, setter, example;
@@ -227,6 +229,39 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets(
+    'compartments show the view-only notice after control preparation',
+    (tester) async {
+      final core = CompartmentFixture();
+      for (final cap in core.capabilities) {
+        cap['actions'] = <String, dynamic>{};
+      }
+      final c = HomeController(core, LocalPreferences.memory());
+      addTearDown(c.dispose);
+      await c.selectDevice(core.device['id']);
+      for (final preparing in [true, false]) {
+        c.deviceControlsPreparing = preparing;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: CompartmentControls(
+                  controller: c,
+                  onAction: (_) {},
+                  onTarget: (_, __) {},
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(
+          find.text('View only. Controls are unavailable on this connection.'),
+          preparing ? findsNothing : findsOneWidget,
+        );
+      }
+    },
+  );
+
   testWidgets('component progress and uncertain outcomes stay local', (
     tester,
   ) async {
@@ -255,6 +290,14 @@ void main() {
     controller.receipt = {'device_id': core.device['id'], 'status': 'unknown'};
     await tester.pumpWidget(view(pending: 'freezer'));
     await tester.pump();
+    expect(controller.busy, false);
+    for (final stepper in tester.widgetList<InlineStepper>(
+      find.byType(InlineStepper),
+    )) {
+      expect(stepper.onDecrease, isNull);
+      expect(stepper.onIncrease, isNull);
+    }
+    expect(find.byType(InlineStepper), findsWidgets);
     expect(
       find.byKey(const ValueKey('component-pending:freezer')),
       findsOneWidget,
@@ -283,10 +326,14 @@ void main() {
     expect(actions, ['View Details']);
     expect(controller.receipt!['status'], 'unknown');
     controller.receipt = {'device_id': core.device['id'], 'status': 'accepted'};
-    controller.error = NativeFailure(
-      'NETWORK_UNAVAILABLE',
-      'Fictional readback failure.',
+    core.readGate = Completer<void>();
+    final readback = controller.readAfterCommand('climate', {
+      'target_temperature': -19,
+    }, componentId: 'freezer');
+    core.readGate!.completeError(
+      NativeFailure('NETWORK_UNAVAILABLE', 'Fictional readback failure.'),
     );
+    expect(await readback, false);
     await tester.pumpWidget(view());
     await tester.pump();
     expect(

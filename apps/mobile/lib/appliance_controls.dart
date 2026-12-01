@@ -154,7 +154,6 @@ class _ApplianceControlsState extends State<ApplianceControls> {
         return;
     }
     setState(() {
-      drafts.clear();
       pendingAction = action;
       pendingProperty = arguments.length == 1 ? arguments.keys.single : null;
     });
@@ -303,9 +302,25 @@ class _ApplianceControlsState extends State<ApplianceControls> {
                     },
               onChangeEnd: busy || !usable
                   ? null
-                  : (_) {
-                      final next = drafts[name];
-                      if (next != null) send(action, {name: next});
+                  : (value) async {
+                      if (!mounted || busy) return;
+                      final next = snap(value);
+                      if (next == null ||
+                          !c.canControlValue(
+                            widget.family,
+                            action,
+                            name,
+                            next,
+                          )) {
+                        setState(() => drafts.remove(name));
+                        return;
+                      }
+                      setState(() => drafts[name] = next);
+                      try {
+                        await send(action, {name: next});
+                      } finally {
+                        if (mounted) setState(() => drafts.remove(name));
+                      }
                     },
             ),
           if (draft != null)
@@ -674,11 +689,7 @@ class _ApplianceControlsState extends State<ApplianceControls> {
             ),
         blocks(describedControls(c, exclude: {family})),
         if (c.receipt case final Json receipt)
-          if (receipt['device_id'] == c.selectedDevice &&
-              pendingAction == null &&
-              !c.isCommandError &&
-              (['unknown', 'failed', 'partial'].contains(receipt['status']) ||
-                  (receipt['status'] == 'accepted' && c.error != null)))
+          if (c.showDeviceReceipt && pendingAction == null)
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

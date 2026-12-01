@@ -30,6 +30,7 @@ class HeldAppliance extends ControlsFixture {
 }
 
 class DeniedAppliance extends ControlsFixture implements NativeSessionClient {
+  List<Json> grants = [];
   @override
   Set<String> get methods => {'inspect_session_grants'};
   @override
@@ -46,7 +47,7 @@ class DeniedAppliance extends ControlsFixture implements NativeSessionClient {
         'transport': connection['transport'],
         'source': 'session_policy',
         'provider_authorization': 'not_checked',
-        'grants': <Json>[],
+        'grants': grants,
       };
     }
     return super.call(method, fields);
@@ -58,7 +59,19 @@ void main() {
   testWidgets('specialized writes keep observed values and local uncertainty', (
     tester,
   ) async {
-    final core = ControlsFixture();
+    final core = DeniedAppliance()
+      ..grants = [
+        for (var value = 10; value <= 80; value += 5)
+          if (value != 55)
+            {
+              'component_id': 'main',
+              'capability': 'light',
+              'action': 'set',
+              'argument_schema': {
+                'const': {'brightness': value},
+              },
+            },
+      ];
     core.capabilities.removeWhere((capability) => capability['id'] != 'light');
     final controller = HomeController(core, AccountPreferences());
     await controller.initialize();
@@ -66,6 +79,7 @@ void main() {
     final gate = Completer<void>();
     final actions = <String>[];
     var sends = 0;
+    num? requested;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -74,7 +88,8 @@ void main() {
               controller: controller,
               family: 'light',
               onAction: actions.add,
-              onExecute: (_, __, ___) async {
+              onExecute: (_, __, args) async {
+                requested = args['brightness'] as num;
                 sends++;
                 await gate.future;
                 controller.receipt = {
@@ -93,17 +108,26 @@ void main() {
       of: find.byKey(const ValueKey('appliance-slider:light:brightness')),
       matching: find.byType(Slider),
     );
+    final callbacks = tester.widget<Slider>(slider);
+    callbacks.onChanged!(50);
+    callbacks.onChangeEnd!(55);
+    await tester.pump();
+    expect(sends, 0);
+    expect(tester.widget<Slider>(slider).value, 35);
     await tester.drag(slider, const Offset(40, 0));
+    callbacks.onChangeEnd!(65);
     await tester.pump();
     expect(sends, 1);
     expect(controller.observed('light.brightness'), 35);
-    expect(tester.widget<Slider>(slider).value, 35);
+    expect(requested, isNot(35));
+    expect(tester.widget<Slider>(slider).value, requested);
     expect(tester.widget<Slider>(slider).onChanged, isNull);
     expect(find.byType(OperationPulse), findsOneWidget);
     gate.complete();
     await tester.pump();
     await tester.pump();
     expect(controller.receipt!['status'], 'unknown');
+    expect(tester.widget<Slider>(slider).value, 35);
     expect(controller.observed('light.brightness'), 35);
     expect(
       find.textContaining('This request may have executed.'),

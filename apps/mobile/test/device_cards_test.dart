@@ -365,6 +365,31 @@ void main() {
     },
   );
 
+  for (final status in ['accepted', 'verified']) {
+    testWidgets('$status quick power survives a failed readback', (
+      tester,
+    ) async {
+      final (core, c, app) = await home(tester);
+      core.outcome = status;
+      core.executionGate = Completer<void>();
+      final device = core.device['id'];
+      final power = app.currentState!.action('power:$device');
+      await tester.pump();
+      core.failRead = true;
+      core.executionGate!.complete();
+      await power;
+      await tester.pumpAndSettle();
+      expect(c.receipt!['status'], status);
+      expect(c.observed('power.state'), true);
+      expect(find.text('Could not complete this operation'), findsNothing);
+      expect(
+        find.textContaining('completion has not been verified'),
+        status == 'accepted' ? findsOneWidget : findsNothing,
+      );
+      expect(core.calls.where((r) => r['method'] == 'execute'), hasLength(1));
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
   testWidgets(
     'unknown observation disables power without inventing an on state',
     (tester) async {
@@ -386,6 +411,9 @@ void main() {
         const Color(0xfff0f1ee),
       );
       core.calls.clear();
+      await tester.tap(button);
+      await tester.pump();
+      expect(app.currentState!.id, 'D01');
       await app.currentState!.action('power:${core.device['id']}');
       expect(core.calls, isEmpty);
       await tester.pumpWidget(const SizedBox());

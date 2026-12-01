@@ -8,7 +8,8 @@ import 'package:homeverb_mobile/native_client.dart';
 import 'package:homeverb_mobile/main.dart';
 import 'package:homeverb_mobile/screens.dart' hide Json;
 
-import 'accounts_test.dart' show AccountPreferences;
+import 'accounts_test.dart'
+    show AccountFixture, AccountPreferences, firstAccount, secondAccount;
 import 'device_opening_test.dart' show OrderedPermissionCore;
 import 'component_test.dart' show example;
 import 'diagnostics_view_test.dart' show reportFixture;
@@ -65,6 +66,35 @@ Future<void> frames(WidgetTester tester, [int count = 12]) async {
 }
 
 void main() {
+  testWidgets(
+    'failed inventory on first opening offers one Retry and keeps the device page',
+    (tester) async {
+      final options = inspection(), old = RecoveryCore(options);
+      var opens = 0;
+      final c = HomeController(
+        old,
+        AccountPreferences(),
+        reopen: (_) async => RecoveryCore(options)..failRefresh = ++opens == 1,
+      );
+      final app = GlobalKey<NativeAppState>();
+      final catalog = (await tester.runAsync(ScreenCatalog.load))!;
+      await tester.pumpWidget(
+        NativeApp(key: app, catalog: catalog, controller: c),
+      );
+      await tester.pumpAndSettle();
+      await app.currentState!.action('open:${options['device_id']}');
+      await tester.pumpAndSettle();
+      expect(app.currentState!.id, 'C01');
+      expect(find.text('Retry'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('device-control-retry')));
+      await tester.pumpAndSettle();
+      expect(c.deviceControlsRecoveryNeeded, false);
+      expect(opens, 2);
+      expect(find.text('Retry'), findsNothing);
+      expect(find.text('Refresh State'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
   testWidgets('failed foreground control recovery offers an explicit retry', (
     tester,
   ) async {
@@ -136,9 +166,99 @@ void main() {
     c.dispose();
   });
 
+  testWidgets(
+    'local account destinations drain cancelled work and clear previous details',
+    (tester) async {
+      final core = AccountFixture(),
+          c = HomeController(core, AccountPreferences());
+      final app = GlobalKey<NativeAppState>();
+      final catalog = (await tester.runAsync(ScreenCatalog.load))!;
+      await tester.pumpWidget(
+        NativeApp(key: app, catalog: catalog, controller: c),
+      );
+      await tester.pumpAndSettle();
+      await c.selectAccount(firstAccount);
+      final gate = Completer<void>();
+      final slow = c.perform(() => gate.future);
+      core.requests.clear();
+      final list = app.currentState!.go('P01');
+      await tester.pump();
+      expect(app.currentState!.id, 'P01');
+      expect(core.requests, isEmpty);
+      gate.complete();
+      await slow;
+      await list;
+      expect(
+        core.requests.where((r) => r['method'] == 'list_accounts'),
+        hasLength(1),
+      );
+      expect(c.accountDetails!['account']['id'], firstAccount);
+
+      final nextGate = Completer<void>();
+      final draining = c.perform(() => nextGate.future);
+      final detail = app.currentState!.action('account:$secondAccount');
+      expect(app.currentState!.id, 'P09');
+      expect(c.accountDetails, isNull);
+      expect(c.selectedAccount, secondAccount);
+      await tester.pump();
+      nextGate.complete();
+      await draining;
+      await detail;
+      expect(c.accountDetails!['account']['id'], secondAccount);
+      for (final destination in ['D01', 'P04', 'S01']) {
+        c.error = NativeFailure('RESOURCE_BUSY', 'Old operation.');
+        await app.currentState!.go(destination);
+        await tester.pump();
+        expect(c.error, isNull);
+        expect(
+          find.text('Another operation is using this resource.'),
+          findsNothing,
+        );
+      }
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  test(
+    'superseded local destinations never run their queued queries',
+    () async {
+      for (final destination in [
+        'history',
+        'diagnostics',
+        'accounts',
+        'details',
+      ]) {
+        for (final background in [false, true]) {
+          final core = AccountFixture(),
+              c = HomeController(core, AccountPreferences());
+          final gate = Completer<void>();
+          final slow = c.perform(() => gate.future);
+          c.cancelPending();
+          final waiting = switch (destination) {
+            'history' => c.loadHistory(),
+            'diagnostics' => c.loadDiagnostics(),
+            'accounts' => c.loadAccounts(),
+            _ => c.selectAccount(firstAccount),
+          };
+          if (background) {
+            c.setForeground(false);
+            c.setForeground(true);
+          } else {
+            c.cancelPending();
+          }
+          gate.complete();
+          await slow;
+          expect(await waiting, false);
+          expect(core.requests, isEmpty);
+          c.dispose();
+        }
+      }
+    },
+  );
+
   for (final history in [true, false]) {
     testWidgets(
-      '${history ? 'history' : 'diagnostics'} remains retryable when prior work drains',
+      '${history ? 'history' : 'diagnostics'} waits for cancelled work before loading',
       (tester) async {
         final core = SecondaryFixture();
         final c = HomeController(core, AccountPreferences());
@@ -146,14 +266,14 @@ void main() {
         final previous = c.perform(() => gate.future);
         await frames(tester);
         c.cancelPending();
-        expect(await (history ? c.loadHistory() : c.loadDiagnostics()), false);
+        final load = history ? c.loadHistory() : c.loadDiagnostics();
         expect(
           history ? c.historyState : c.diagnosticsState,
-          LocalLoadState.failed,
+          LocalLoadState.loading,
         );
         gate.complete();
         await previous;
-        expect(await (history ? c.loadHistory() : c.loadDiagnostics()), true);
+        expect(await load, true);
         expect(
           history ? c.historyState : c.diagnosticsState,
           LocalLoadState.ready,

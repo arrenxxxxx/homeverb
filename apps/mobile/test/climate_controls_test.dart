@@ -658,6 +658,57 @@ void main() {
   });
 
   testWidgets(
+    'device feedback distinguishes verified, unobserved acceptance and a later refusal',
+    (tester) async {
+      final (core, c, app) = await open(tester);
+      final page = app.currentState!;
+      core.failRead = true;
+      core.outcome = 'verified';
+      expect(
+        await page.executeOnDevice('power', 'set', {'state': false}),
+        true,
+      );
+      await tester.pump();
+      expect(c.receipt!['status'], 'verified');
+      expect(c.observed('power.state'), true);
+      expect(find.text('Could not complete this operation'), findsNothing);
+      core.outcome = 'accepted';
+      core.failRead = false;
+      // The fixture keeps reporting cool after accepting this mode request.
+      expect(
+        await page.executeOnDevice('vendor.midea.ac', 'activate_mode', {
+          'mode': 'dry',
+        }),
+        true,
+      );
+      await tester.pump();
+      expect(c.observed('vendor.midea.ac.mode'), 'cool');
+      expect(
+        find.textContaining('completion has not been verified'),
+        findsOneWidget,
+      );
+      core.outcome = 'unknown';
+      expect(
+        await page.executeOnDevice('power', 'set', {'state': false}),
+        true,
+      );
+      await tester.pump();
+      expect(find.text('View Details'), findsOneWidget);
+      core.denyPlan = true;
+      expect(
+        await page.executeOnDevice('power', 'set', {'state': true}),
+        false,
+      );
+      await page.action('Dismiss error');
+      await tester.pump();
+      expect(c.receipt, isNull);
+      expect(find.text('View Details'), findsNothing);
+      expect(core.calls.where((r) => r['method'] == 'execute'), hasLength(3));
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'late writes do not refresh after navigation and failed reads retain outcomes',
     (tester) async {
       final (core, c, app) = await open(tester);

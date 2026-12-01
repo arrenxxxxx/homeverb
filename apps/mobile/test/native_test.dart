@@ -36,6 +36,7 @@ void main() {
           true,
         );
         expect(state.receipt!['status'], 'verified');
+        final request = state.receipt!['request_id'] as String;
         expect(state.observed('climate.target_temperature'), before);
         expect(await state.refresh(), true);
         expect(state.observed('climate.target_temperature'), 25);
@@ -43,6 +44,7 @@ void main() {
           await state.execute('climate', 'set', {'target_temperature': 100}),
           false,
         );
+        expect(state.receipt, isNull);
         expect(await state.assign(state.rooms.single['id']), true);
         expect(
           await state.saveDevice({'alias': 'Quiet AC', 'favorite': true}),
@@ -56,7 +58,6 @@ void main() {
         expect(state.currentCard!['preferences']['room_id'], null);
         expect(await state.loadHistory(), true);
         expect(state.history, isNotEmpty);
-        final request = state.receipt!['request_id'] as String;
         expect(await state.loadReceipt(request), true);
         expect(await state.loadDiagnostics(), true);
         core.foreground(false);

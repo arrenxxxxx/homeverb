@@ -157,6 +157,7 @@ class ScreenView extends StatelessWidget {
     this.preview = false,
     this.busy = false,
     this.showOperationProgress = true,
+    this.dismissible = true,
     this.onHomeRefresh,
     this.error,
     super.key,
@@ -173,7 +174,7 @@ class ScreenView extends StatelessWidget {
   final Widget? home;
   final Json Function(String id)? resolveScreen;
   final Widget? Function(String id)? resolveHome;
-  final bool testChrome, preview, busy, showOperationProgress;
+  final bool testChrome, preview, busy, showOperationProgress, dismissible;
   final Object? error;
   Widget blocks(List b) => Blocks(
     b,
@@ -267,7 +268,7 @@ class ScreenView extends StatelessWidget {
                 ),
                 ModalBarrier(
                   color: const Color(0x5f14181b),
-                  dismissible: true,
+                  dismissible: dismissible,
                   onDismiss: () => onAction('Back'),
                   semanticsLabel: localize(
                     context,

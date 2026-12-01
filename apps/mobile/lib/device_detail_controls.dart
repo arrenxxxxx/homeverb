@@ -72,12 +72,7 @@ class DeviceDetailControls extends StatelessWidget {
     }
     final groups = <Widget>[];
     final receipt = c.receipt;
-    final showReceipt =
-        receipt != null &&
-        !c.isCommandError &&
-        receipt['device_id'] == c.selectedDevice &&
-        (['unknown', 'failed', 'partial'].contains(receipt['status']) ||
-            (receipt['status'] == 'accepted' && c.error != null));
+    final showReceipt = receipt != null && c.showDeviceReceipt;
     var anyControl = false;
     for (final part in c.components) {
       final component = part['id'] as String;
