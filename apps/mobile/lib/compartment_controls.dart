@@ -91,25 +91,9 @@ bool _inlineValueAllowed(Object? value, Json schema) {
   return true;
 }
 
-// JSON numbers are decimal values. Compare their represented decimal strings
-// using integer arithmetic instead of accepting nearby out-of-step values.
-(BigInt, int) _decimalParts(num number) {
-  final parts = number.toString().toLowerCase().split('e');
-  final exponent = parts.length == 2 ? int.parse(parts[1]) : 0;
-  final point = parts[0].indexOf('.');
-  final fraction = point < 0 ? 0 : parts[0].length - point - 1;
-  var digits = BigInt.parse(parts[0].replaceAll('.', ''));
-  final scale = fraction - exponent;
-  if (scale < 0) {
-    digits *= BigInt.from(10).pow(-scale);
-    return (digits, 0);
-  }
-  return (digits, scale);
-}
-
 bool _decimalMultiple(num value, num step) {
-  final (numerator, numeratorScale) = _decimalParts(value);
-  final (denominator, denominatorScale) = _decimalParts(step);
+  final (numerator, numeratorScale) = decimalParts(value);
+  final (denominator, denominatorScale) = decimalParts(step);
   final scale = numeratorScale > denominatorScale
       ? numeratorScale
       : denominatorScale;
@@ -122,8 +106,8 @@ bool _decimalMultiple(num value, num step) {
 
 num? _decimalStep(num value, num step, int direction) {
   if (!value.isFinite || !step.isFinite || step <= 0) return null;
-  final (digits, valueScale) = _decimalParts(value);
-  final (increment, stepScale) = _decimalParts(step);
+  final (digits, valueScale) = decimalParts(value);
+  final (increment, stepScale) = decimalParts(step);
   final scale = valueScale > stepScale ? valueScale : stepScale;
   final sum =
       digits * BigInt.from(10).pow(scale - valueScale) +
@@ -132,7 +116,7 @@ num? _decimalStep(num value, num step, int direction) {
           BigInt.from(10).pow(scale - stepScale);
   final candidate = num.tryParse(scale == 0 ? '$sum' : '${sum}e-$scale');
   if (candidate == null || !candidate.isFinite) return null;
-  final (actual, actualScale) = _decimalParts(candidate);
+  final (actual, actualScale) = decimalParts(candidate);
   final commonScale = scale > actualScale ? scale : actualScale;
   if (sum * BigInt.from(10).pow(commonScale - scale) !=
       actual * BigInt.from(10).pow(commonScale - actualScale))

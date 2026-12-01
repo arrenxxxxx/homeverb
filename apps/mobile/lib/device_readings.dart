@@ -146,7 +146,9 @@ class DeviceReadings extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
-      color: Colors.white,
+      color: MediaQuery.highContrastOf(context)
+          ? Colors.white
+          : skinOf(context).cardColor,
       borderRadius: BorderRadius.circular(14),
       border: Border.all(
         color: MediaQuery.highContrastOf(context)

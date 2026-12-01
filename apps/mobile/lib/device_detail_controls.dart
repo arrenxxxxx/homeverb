@@ -140,7 +140,12 @@ class DeviceDetailControls extends StatelessWidget {
           Padding(
             key: ValueKey('component-group:$component'),
             padding: const EdgeInsets.fromLTRB(2, 12, 2, 12),
-            child: Copy(controlLabel(component), bold: true, size: 18),
+            child: Copy(
+              controlLabel(component),
+              bold: true,
+              size: 18,
+              onPage: true,
+            ),
           ),
         if (dishwasher)
           DishwasherPanel(
@@ -153,7 +158,7 @@ class DeviceDetailControls extends StatelessWidget {
         if (controls.isNotEmpty) ...[
           const Padding(
             padding: EdgeInsets.fromLTRB(2, 4, 2, 12),
-            child: Copy('Available controls', bold: true),
+            child: Copy('Available controls', bold: true, onPage: true),
           ),
           LayoutBuilder(
             builder: (context, constraints) {
@@ -181,10 +186,14 @@ class DeviceDetailControls extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Copy(outcomeSummary(receipt['status']), color: muted),
+                Copy(
+                  outcomeSummary(receipt['status']),
+                  color: muted,
+                  onPage: true,
+                ),
                 TextButton(
                   onPressed: c.busy ? null : () => onAction('View Details'),
-                  child: const Copy('View Details'),
+                  child: const Copy('View Details', onPage: true),
                 ),
               ],
             ),
@@ -192,7 +201,7 @@ class DeviceDetailControls extends StatelessWidget {
         for (final reason in unavailableReasons)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: Copy(reason, color: muted),
+            child: Copy(reason, color: muted, onPage: true),
           ),
         for (final capability in genericCapabilities)
           if ((capability['properties'] as Json).values.any(
@@ -237,6 +246,7 @@ class DeviceDetailControls extends StatelessWidget {
             child: Copy(
               'No controls are allowed for this device on this connection.',
               color: muted,
+              onPage: true,
             ),
           ),
         ...groups,

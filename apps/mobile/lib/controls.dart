@@ -18,6 +18,16 @@ String controlUnit(dynamic unit) =>
     const {'celsius': '°C', 'percent': '%', 'kelvin': 'K'}[unit] ??
     (unit?.toString() ?? '');
 
+List<UiMessage> numericRangeHints(Json schema) => [
+  if (schema['minimum'] case final num min)
+    UiMessage('Minimum {value}', {'value': min}),
+  if (schema['maximum'] case final num max)
+    UiMessage('Maximum {value}', {'value': max}),
+  if ((schema['multipleOf'] ?? (schema['type'] == 'integer' ? 1 : null))
+      case final num step)
+    UiMessage('Step {value}', {'value': step}),
+];
+
 String propertyValue(dynamic value, Json property, {String? propertyId}) {
   if (value == null || (value is num && !value.isFinite)) return '—';
   final label = propertyId == null ? null : sourceForKey('$propertyId.$value');
@@ -105,6 +115,11 @@ List<dynamic> describedControls(
               c.observed('$id.${entry.key}') != null) &&
           !excludeProperties.contains('$id.${entry.key}'),
     );
+    String? unavailable(MapEntry<String, dynamic> entry) => actionUnavailable(
+      capability,
+      entry.value as Json,
+      trustedApproval: c.supportsTrustedApproval,
+    );
     final visibleActions = actions.entries.where(
       (entry) =>
           !excludeActions.contains('$id.${entry.key}') &&
@@ -115,12 +130,7 @@ List<dynamic> describedControls(
           )) &&
           (!hideUnavailable ||
               (c.hasControlAction(id, entry.key) &&
-                  actionUnavailable(
-                        capability,
-                        entry.value as Json,
-                        trustedApproval: c.supportsTrustedApproval,
-                      ) ==
-                      null)),
+                  unavailable(entry) == null)),
     );
     if (visibleProperties.isEmpty && visibleActions.isEmpty) continue;
     result.add([
@@ -146,18 +156,8 @@ List<dynamic> describedControls(
         for (final entry in visibleActions)
           [
             controlLabel(entry.key),
-            actionUnavailable(
-                  capability,
-                  entry.value as Json,
-                  trustedApproval: c.supportsTrustedApproval,
-                ) ??
-                'Choose values  ›',
-            actionUnavailable(
-                      capability,
-                      entry.value as Json,
-                      trustedApproval: c.supportsTrustedApproval,
-                    ) ==
-                    null
+            unavailable(entry) ?? (c.busy ? '' : 'Choose values  ›'),
+            !c.busy && unavailable(entry) == null
                 ? 'control:$i:${Uri.encodeComponent(entry.key)}'
                 : null,
           ],
@@ -194,6 +194,8 @@ class CapabilityActionForm extends StatefulWidget {
 class _CapabilityActionFormState extends State<CapabilityActionForm> {
   final fields = <String, TextEditingController>{};
   final selected = <String, dynamic>{};
+  final sliderValues = <String, double>{};
+  final editedFields = <String>{};
   String? message;
   bool saving = false;
   String? route;
@@ -233,8 +235,14 @@ class _CapabilityActionFormState extends State<CapabilityActionForm> {
   Future<void> submit() async {
     if (saving) return;
     final args = <String, dynamic>{...selected};
+    final required = parameters['required'] as List? ?? [];
     for (final entry in fields.entries) {
-      if (entry.value.text.isEmpty) continue;
+      // An optional observed value seeds the editor, without adding a write.
+      if (entry.value.text.isEmpty ||
+          (!required.contains(entry.key) &&
+              !widget.initialSelection.containsKey(entry.key) &&
+              !editedFields.contains(entry.key)))
+        continue;
       final schema = properties[entry.key] as Json;
       args[entry.key] = ['number', 'integer'].contains(schema['type'])
           ? num.tryParse(entry.value.text)
@@ -247,7 +255,7 @@ class _CapabilityActionFormState extends State<CapabilityActionForm> {
     );
     if (descriptor['risk'] == 'elevated' && selectedRoute == null)
       error ??= 'Choose one explicit connection.';
-    for (final name in parameters['required'] as List? ?? []) {
+    for (final name in required) {
       if (!args.containsKey(name)) {
         error ??= localize(
           context,
@@ -321,13 +329,11 @@ class _CapabilityActionFormState extends State<CapabilityActionForm> {
           spacing: 8,
           children: [
             for (final transport in transports)
-              ChoiceChip(
-                label: Text(localize(context, routeLabel(transport))),
+              choiceChip(
+                label: routeLabel(transport),
                 selected: selectedRoute == transport,
-                onSelected: saving
-                    ? null
-                    : (selected) =>
-                          setState(() => route = selected ? transport : null),
+                onSelected: (selected) =>
+                    setState(() => route = selected ? transport : null),
               ),
           ],
         ),
@@ -347,24 +353,106 @@ class _CapabilityActionFormState extends State<CapabilityActionForm> {
           ],
         ],
       ),
-      ActionButton('Cancel', style: 'secondary', onPressed: widget.onCancel),
+      ActionButton(
+        'Cancel',
+        style: 'secondary',
+        onPressed: saving ? null : widget.onCancel,
+      ),
     ],
   );
 
+  Widget choiceChip({
+    Key? key,
+    required String label,
+    required bool selected,
+    required ValueChanged<bool> onSelected,
+  }) {
+    final contrast = MediaQuery.highContrastOf(context);
+    return ChoiceChip(
+      key: key,
+      backgroundColor: contrast ? Colors.white : skinOf(context).secondaryColor,
+      selectedColor: skinAccent(context),
+      disabledColor: selected
+          ? skinAccent(context)
+          : (contrast ? Colors.white : skinOf(context).secondaryColor),
+      side: contrast ? const BorderSide(color: Colors.black) : BorderSide.none,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      showCheckmark: false,
+      label: Copy(
+        label,
+        control: true,
+        size: 12,
+        color: selected ? Colors.white : ink,
+      ),
+      selected: selected,
+      onSelected: saving ? null : onSelected,
+    );
+  }
+
+  num? snap(double value, Json schema) {
+    final step =
+        schema['multipleOf'] as num? ??
+        (schema['type'] == 'integer' ? 1 : null);
+    if (step == null) return value;
+    if (!step.isFinite || step <= 0 || !(value / step).isFinite) return null;
+    final lower = schema['minimum'] as num;
+    final upper = schema['maximum'] as num;
+    final (digits, scale) = decimalParts(step);
+    // Multiply decimal coefficients before parsing the value that will be sent.
+    num? candidate(int index) =>
+        num.tryParse('${BigInt.from(index) * digits}e-$scale');
+    final index = (value / step).round();
+    final nearest = candidate(index);
+    if (nearest == null) return null;
+    final next = nearest < lower
+        ? candidate(index + 1)
+        : nearest > upper
+        ? candidate(index - 1)
+        : nearest;
+    return validateValue(next, schema) == null ? next : null;
+  }
+
   Widget parameter(String name, Json schema) {
     final property = widget.capability['properties']?[name] as Json? ?? {};
-    final observation = widget.observation('${widget.capability['id']}.$name');
+    final propertyId = '${widget.capability['id']}.$name';
+    final observation = widget.observation(propertyId);
     final observed = observation?['value'];
     final options =
         schema['enum'] as List? ??
         (schema['type'] == 'boolean' ? [true, false] : null);
     final required = (parameters['required'] as List? ?? []).contains(name);
-    final controller = options == null
-        ? fields.putIfAbsent(name, () => TextEditingController())
-        : null;
     final numeric = ['number', 'integer'].contains(schema['type']);
+    final controller = options == null
+        ? fields.putIfAbsent(name, () {
+            final initial =
+                widget.initialSelection[name] ??
+                (numeric && descriptor['idempotency'] == 'set_value'
+                    ? observed
+                    : null);
+            return TextEditingController(
+              text: initial != null && validateValue(initial, schema) == null
+                  ? '$initial'
+                  : '',
+            );
+          })
+        : null;
     final lower = schema['minimum'], upper = schema['maximum'];
-    final draft = controller == null ? null : num.tryParse(controller.text);
+    double? sliderValue;
+    if (numeric &&
+        controller != null &&
+        lower is num &&
+        lower.isFinite &&
+        upper is num &&
+        upper.isFinite &&
+        (upper - lower).isFinite &&
+        upper > lower) {
+      final draft = num.tryParse(controller.text);
+      if (validateValue(draft, schema) == null) {
+        sliderValues[name] = draft!.toDouble();
+      }
+      sliderValue =
+          sliderValues[name] ?? snap(lower.toDouble(), schema)?.toDouble();
+    }
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: Surface(
@@ -383,32 +471,20 @@ class _CapabilityActionFormState extends State<CapabilityActionForm> {
             const SizedBox(height: 8),
             Copy(
               UiMessage('Observed: {value}', {
-                'value': UiMessage(propertyValue(observed, property)),
+                'value': UiMessage(
+                  propertyValue(observed, property, propertyId: propertyId),
+                ),
               }),
               size: 12,
               color: muted,
             ),
             if (numeric)
               Copy(
-                [
-                  if (lower != null)
-                    localize(
-                      context,
-                      UiMessage('Minimum {value}', {'value': lower}),
-                    ),
-                  if (upper != null)
-                    localize(
-                      context,
-                      UiMessage('Maximum {value}', {'value': upper}),
-                    ),
-                  if (schema['multipleOf'] != null)
-                    localize(
-                      context,
-                      UiMessage('Step {value}', {
-                        'value': schema['multipleOf'],
-                      }),
-                    ),
-                ].join(' · '),
+                LiteralText(
+                  numericRangeHints(
+                    schema,
+                  ).map((hint) => localize(context, hint)).join(' · '),
+                ),
                 size: 12,
                 color: muted,
               ),
@@ -419,41 +495,18 @@ class _CapabilityActionFormState extends State<CapabilityActionForm> {
                 runSpacing: 8,
                 children: [
                   for (final value in options)
-                    ChoiceChip(
+                    choiceChip(
                       key: ValueKey('parameter:$name:$value'),
-                      backgroundColor: const Color(0xfff8f5ee),
-                      selectedColor: ink,
-                      side: BorderSide.none,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      showCheckmark: false,
-                      label: Copy(
-                        control: true,
-                        propertyValue(
-                          value,
-                          {},
-                          propertyId: '${widget.capability['id']}.$name',
-                        ),
-                        size: 12,
-                        color:
-                            selected.containsKey(name) &&
-                                selected[name] == value
-                            ? Colors.white
-                            : muted,
-                      ),
-                      selected:
-                          selected.containsKey(name) && selected[name] == value,
-                      onSelected: saving
-                          ? null
-                          : (on) => setState(() {
-                              if (on) {
-                                selected[name] = value;
-                              } else {
-                                selected.remove(name);
-                              }
-                              message = null;
-                            }),
+                      label: propertyValue(value, {}, propertyId: propertyId),
+                      selected: selected[name] == value,
+                      onSelected: (on) => setState(() {
+                        if (on) {
+                          selected[name] = value;
+                        } else {
+                          selected.remove(name);
+                        }
+                        message = null;
+                      }),
                     ),
                 ],
               )
@@ -467,6 +520,7 @@ class _CapabilityActionFormState extends State<CapabilityActionForm> {
                     key: ValueKey('parameter:$name'),
                     controller: controller,
                     enabled: !saving,
+                    textInputAction: TextInputAction.done,
                     keyboardType: numeric
                         ? const TextInputType.numberWithOptions(
                             decimal: true,
@@ -500,16 +554,14 @@ class _CapabilityActionFormState extends State<CapabilityActionForm> {
                       ),
                       suffixText: controlUnit(property['unit']),
                     ),
-                    onChanged: (_) => setState(() => message = null),
+                    onChanged: (_) => setState(() {
+                      editedFields.add(name);
+                      message = null;
+                    }),
                   ),
                 ),
               ),
-            if (numeric &&
-                lower is num &&
-                upper is num &&
-                upper > lower &&
-                draft != null &&
-                validateValue(draft, schema) == null)
+            if (sliderValue != null)
               SliderTheme(
                 data: SliderTheme.of(context).copyWith(
                   trackHeight: 5,
@@ -521,22 +573,21 @@ class _CapabilityActionFormState extends State<CapabilityActionForm> {
                 ),
                 child: Slider(
                   key: ValueKey('parameter-slider:$name'),
-                  value: draft.toDouble(),
-                  min: lower.toDouble(),
-                  max: upper.toDouble(),
+                  value: sliderValue,
+                  min: (lower as num).toDouble(),
+                  max: (upper as num).toDouble(),
                   semanticFormatterCallback: (v) =>
                       '${localize(context, parameterLabel(name))} $v ${controlUnit(property['unit'])}',
                   onChanged: saving
                       ? null
                       : (value) => setState(() {
-                          final step =
-                              schema['multipleOf'] as num? ??
-                              (schema['type'] == 'integer' ? 1 : null);
-                          final next = step == null
-                              ? value
-                              : (value / step).round() * step;
-                          if (next < lower || next > upper) return;
-                          controller!.text = next.toString();
+                          final next = snap(value, schema);
+                          if (next == null) return;
+                          editedFields.add(name);
+                          controller!.text = next.toString().replaceFirst(
+                            RegExp(r'\.0$'),
+                            '',
+                          );
                           message = null;
                         }),
                 ),

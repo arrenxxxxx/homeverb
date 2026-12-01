@@ -1505,5 +1505,9 @@
   "mobile.manageDevice": "管理设备",
   "mobile.showPassword": "显示密码",
   "mobile.hidePassword": "隐藏密码",
-  "mobile.requiredAdditionalOption": "附加选项（必选）"
+  "mobile.requiredAdditionalOption": "附加选项（必选）",
+  "mobile.destinationRoom": "目标房间",
+  "mobile.noDevicesForPowerAction": "没有设备支持此电源操作。",
+  "mobile.receiptCapabilityAction": "{capability} · {action}",
+  "mobile.receiptDeviceAction": "{device} · {action}"
 }

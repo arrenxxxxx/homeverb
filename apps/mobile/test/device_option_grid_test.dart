@@ -47,6 +47,48 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+  testWidgets('a selection mark fits without increasing a narrow row height', (
+    tester,
+  ) async {
+    Future<void> render(int selection) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 268,
+            child: DeviceOptionGrid(
+              labels: const ['Quiet', 'Boost'],
+              children: [
+                for (final (index, label) in ['Quiet', 'Boost'].indexed)
+                  ChoiceChip(
+                    key: ValueKey(index),
+                    label: DeviceOptionLabel(
+                      text: label,
+                      selected: selection == index,
+                    ),
+                    selected: selection == index,
+                    showCheckmark: false,
+                    labelStyle: const TextStyle(fontSize: 16),
+                    padding: const EdgeInsets.all(8),
+                    labelPadding: const EdgeInsets.symmetric(horizontal: 8),
+                    onSelected: (_) {},
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await render(0);
+    final first = find.byKey(const ValueKey(0));
+    final second = find.byKey(const ValueKey(1));
+    final before = (tester.getRect(first), tester.getRect(second));
+    expect(tester.getSize(find.text('Quiet')).height, lessThan(32));
+    await render(1);
+    await tester.pumpAndSettle();
+    expect((tester.getRect(first), tester.getRect(second)), before);
+    expect(tester.getSize(find.text('Boost')).height, lessThan(32));
+  });
+
   for (final layout in [(320.0, 1.0), (430.0, 1.0), (320.0, 2.0)]) {
     testWidgets('painted columns and centered selection group at $layout', (
       tester,

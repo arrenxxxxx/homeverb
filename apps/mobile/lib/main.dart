@@ -181,8 +181,9 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
     c.initialize();
   }
 
-  StateRefreshView refreshView(String screen) =>
-      ['D01', 'D03', 'D11', 'D12'].contains(screen)
+  StateRefreshView refreshView(String screen) => screen == 'D03'
+      ? StateRefreshView.search
+      : ['D01', 'D11', 'D12'].contains(screen)
       ? StateRefreshView.cards
       : ['C01', 'C08'].contains(screen)
       ? StateRefreshView.device
@@ -381,7 +382,9 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
         epoch == navigation &&
         c.isForeground &&
         id != 'C01') {
-      if (history.isNotEmpty && history.last == 'C08') {
+      if (history.isNotEmpty && history.last == 'C01') {
+        await go(history.removeLast(), back: true);
+      } else if (history.isNotEmpty && history.last == 'C08' && id != 'C02') {
         await go(history.removeLast(), back: true);
       } else {
         await go('C01');
@@ -451,6 +454,27 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
   String get selectedRoute {
     final routes = routeChoices(id);
     return routes[choice().clamp(0, routes.length - 1)];
+  }
+
+  Json? get climateParameters =>
+      c.capability('climate')?['actions']?['set']?['parameters']?['properties']
+          as Json?;
+  List get climateModes => climateParameters?['mode']?['enum'] as List? ?? [];
+  Json? get climateTargetSchema =>
+      climateParameters?['target_temperature'] as Json?;
+
+  List<Json> get batchPowerCards => c.cards.where((card) {
+    final device = card['device']['id'] as String;
+    return c.preferences.deviceVisible(device) &&
+        c.cardPowerChoices(device).contains(choice() == 0);
+  }).toList();
+
+  bool get canApplyBatch {
+    if (c.busy || c.selection.isEmpty) return false;
+    final eligible = batchPowerCards
+        .map((card) => card['device']['id'])
+        .toSet();
+    return eligible.containsAll(c.selection);
   }
 
   Future<void> action(String label) async {
@@ -1014,7 +1038,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
           feedback.show(
             context,
             key: 'home-refresh',
-            aboveNavigation: true,
+            aboveNavigation: id != 'D03',
             hasAction: true,
             content: RefreshFeedback(
               onDismiss: feedback.clear,
@@ -1128,7 +1152,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
       return;
     }
     if (label == 'Apply to Selected Devices') {
-      await c.executeSelectedPower(choice() == 0);
+      if (canApplyBatch) await c.executeSelectedPower(choice() == 0);
       return;
     }
     if (label == 'Save Preference') {
@@ -1158,11 +1182,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
     }
     if (label == 'Increase target' || label == 'Decrease target') {
       formError = null;
-      final schema =
-          c.capability(
-                'climate',
-              )?['actions']?['set']?['parameters']?['properties']?['target_temperature']
-              as Json?;
+      final schema = climateTargetSchema;
       final current = c.observed('climate.target_temperature');
       if (schema == null || current is! num) {
         c.error = NativeFailure(
@@ -1184,19 +1204,12 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
       return;
     }
     if (label == 'Save Mode') {
-      final modes =
-          c.capability(
-                'climate',
-              )?['actions']?['set']?['parameters']?['properties']?['mode']?['enum']
-              as List? ??
-          [];
-      if (modes.isNotEmpty)
-        await finish(
-          c.execute('climate', 'set', {
-            'mode': modes[choice().clamp(0, modes.length - 1)],
-          }),
-          'S06',
-        );
+      final modes = climateModes;
+      if (modes.isNotEmpty && !c.busy) {
+        await executeClimateEdit({
+          'mode': modes[choice().clamp(0, modes.length - 1)],
+        });
+      }
       return;
     }
     if (label == 'Save target') {
@@ -1255,7 +1268,15 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
       await export();
       return;
     }
-    if (label.startsWith('choice:')) return;
+    if (label.startsWith('choice:')) {
+      if (id == 'C12' && c.batchResult == null) {
+        final eligible = batchPowerCards
+            .map((card) => card['device']['id'])
+            .toSet();
+        c.selection.retainAll(eligible);
+      }
+      return;
+    }
     if (label == 'Privacy' || label == 'Licenses') {
       if (label == 'Licenses') {
         showLicensePage(
@@ -1441,7 +1462,13 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
         b = [
           summary,
           if (accountEditor == 'rename') ...[
-            ['field', 'Account name', c.accountRemark(c.account!)],
+            [
+              'field',
+              'Account name',
+              c.accountRemark(c.account!),
+              null,
+              'Save Account Name',
+            ],
             ['note', 'Optional. Uses your sign-in account when blank.'],
             ['button', 'Save Account Name', c.busy ? 'disabled' : ''],
             ['button', 'Cancel', 'secondary'],
@@ -1545,7 +1572,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
         b = [
           [
             'hero',
-            'ac',
+            deviceArtwork(device ?? {}),
             device?['alias'] == null ? 'Device' : LiteralText(device!['alias']),
             roomPresentation(c, prefs?['room_id']),
           ],
@@ -1569,7 +1596,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
         break;
       case 'D07':
         b = [
-          ['field', 'Local name', prefs?['alias'] ?? ''],
+          ['field', 'Local name', prefs?['alias'] ?? '', null, 'Save Name'],
           ['note', 'A blank name restores the adapter name.'],
           ['button', 'Save Name'],
           ['button', 'Cancel', 'secondary'],
@@ -1623,6 +1650,8 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
                     .where((r) => r['id'] == c.editingRoom)
                     .firstOrNull?['name'] ??
                 '',
+            null,
+            'Save Room',
           ],
           [
             'chips',
@@ -1646,6 +1675,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
             'note',
             'Select devices and a destination room. Access stays unchanged.',
           ],
+          ['section', 'Destination room'],
           [
             'choices',
             [...c.rooms.map((r) => LiteralText(r['name'])), 'Unassigned'],
@@ -1815,16 +1845,18 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
         b = [];
         break;
       case 'C02':
+        final modes = climateModes;
+        final observedIndex = modes.indexOf(c.observed('climate.mode'));
         b = [
           [
             'choices',
-            c.capability(
-                  'climate',
-                )?['actions']?['set']?['parameters']?['properties']?['mode']?['enum'] ??
-                [],
-            0,
+            [
+              for (final mode in modes)
+                propertyValue(mode, {}, propertyId: 'climate.mode'),
+            ],
+            observedIndex < 0 ? 0 : observedIndex,
           ],
-          ['button', 'Save Mode'],
+          ['button', 'Save Mode', c.busy || modes.isEmpty ? 'disabled' : ''],
           ['button', 'Cancel', 'secondary'],
         ];
         break;
@@ -1856,7 +1888,11 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
                   ['Turn on', 'Turn off'],
                   0,
                 ],
-                ['button', 'Apply to Selected Devices'],
+                [
+                  'button',
+                  'Apply to Selected Devices',
+                  canApplyBatch ? '' : 'disabled',
+                ],
                 ['button', 'Cancel', 'secondary'],
               ]
             : [
@@ -1875,9 +1911,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
                       i++
                     )
                       [
-                        LiteralText(
-                          receiptDeviceName(c.batchResult!['items'][i]),
-                        ),
+                        receiptDeviceName(c.batchResult!['items'][i]),
                         outcomeLabel(c.batchResult!['items'][i]['status']),
                         'batch-item:$i',
                       ],
@@ -1904,11 +1938,11 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
             'field',
             'Target temperature',
             '${c.observed('climate.target_temperature') ?? ''}',
+            null,
+            'Save target',
           ],
-          [
-            'note',
-            '${c.capability('climate')?['actions']?['set']?['parameters']?['properties']?['target_temperature']}',
-          ],
+          for (final hint in numericRangeHints(climateTargetSchema ?? {}))
+            ['note', hint],
           ['button', 'Save target'],
           ['button', 'Cancel', 'secondary'],
         ];
@@ -2038,7 +2072,13 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
         break;
       case 'S10':
         b = [
-          ['field', 'Sharing name', c.preferences.sharingName],
+          [
+            'field',
+            'Sharing name',
+            c.preferences.sharingName,
+            null,
+            'Save Name',
+          ],
           ['note', 'Shown only during an explicit nearby sharing session.'],
           ['button', 'Save Name'],
         ];
@@ -2108,7 +2148,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
         [
           'rows',
           [
-            ['Language', c.preferences.locale ?? 'System default', 'Language'],
+            ['Language', languageDisplayName(c.preferences.locale), 'Language'],
             ['Appearance', skinLabels[c.preferences.skin]!, 'Appearance'],
             ['Connections', '›'],
           ],
@@ -2254,9 +2294,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
               const SizedBox(height: 4),
               Copy(
                 'Appearance changes only this installation. Device permissions and controls stay unchanged.',
-                color: MediaQuery.highContrastOf(context)
-                    ? ink
-                    : skinOf(context).onBackground,
+                onPage: true,
               ),
             ],
           ),
@@ -2269,29 +2307,34 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (final locale in <String?>[null, 'en-US', 'zh-CN'])
-            ListTile(
-              key: ValueKey('locale:${locale ?? 'system'}'),
-              title: Text(
-                locale == null
-                    ? localize(context, 'System default')
-                    : locale == 'en-US'
-                    ? 'English'
-                    : AppLocale.zhCn.translations.mobileLanguageName,
+            Builder(
+              builder: (context) => ListTile(
+                key: ValueKey('locale:${locale ?? 'system'}'),
+                textColor: pageInk(context),
+                iconColor: pageInk(context),
+                title: Text(
+                  locale == 'zh-CN'
+                      ? AppLocale.zhCn.translations.mobileLanguageName
+                      : localize(context, languageDisplayName(locale)),
+                ),
+                subtitle: locale == null ? null : Text(locale),
+                trailing: c.preferences.locale == locale
+                    ? Icon(
+                        Icons.check,
+                        color: pageInk(context, skinAccent(context)),
+                      )
+                    : null,
+                onTap: c.busy
+                    ? null
+                    : () async {
+                        if (await c.savePreferences({'locale': locale})) {
+                          await applyLocalePreference(locale);
+                          changed();
+                        }
+                      },
               ),
-              subtitle: locale == null ? null : Text(locale),
-              trailing: c.preferences.locale == locale
-                  ? Icon(Icons.check, color: skinAccent(context))
-                  : null,
-              onTap: c.busy
-                  ? null
-                  : () async {
-                      if (await c.savePreferences({'locale': locale})) {
-                        await applyLocalePreference(locale);
-                        changed();
-                      }
-                    },
             ),
-          Copy(t.mobileLanguageNotice),
+          Copy(t.mobileLanguageNotice, onPage: true),
         ],
       );
     }
@@ -2416,6 +2459,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
                     c.allDevicesHidden
                         ? 'Choose displayed devices in Platforms'
                         : 'No devices in this room',
+                    onPage: true,
                   ),
                   ActionButton(
                     c.allDevicesHidden ? 'Platforms' : 'View all devices',
@@ -2608,6 +2652,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
             fields: fields,
             choices: choices,
             values: values,
+            onPage: true,
             onChanged: () {
               c.search = input('Search devices');
               c.visibleCardsChanged();
@@ -2616,13 +2661,16 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
           ),
           const SizedBox(height: 12),
           if (c.cards.isEmpty) ...[
-            const Copy('No devices yet. Start discovery to add a device.'),
+            const Copy(
+              'No devices yet. Start discovery to add a device.',
+              onPage: true,
+            ),
             ActionButton(
               'Add Platform',
               onPressed: () => action('Add Platform'),
             ),
           ] else if (c.visibleCards.isEmpty) ...[
-            const Copy('No matching devices'),
+            const Copy('No matching devices', onPage: true),
             ActionButton(
               'Clear Search',
               onPressed: () => action('Clear Search'),
@@ -2717,39 +2765,52 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
           const Copy(
             'Drag to reorder. Use a row menu to rename or delete.',
             color: muted,
+            onPage: true,
           ),
         ],
       );
-    if (id == 'R03' || (id == 'C12' && c.batchResult == null))
-      return Column(
-        children: [
-          for (final card in c.cards.where(
-            (card) => c.preferences.deviceVisible(card['device']['id']),
-          ))
-            ChoiceTile(
-              key: ValueKey('select-device:${card['device']['id']}'),
-              label: LiteralText(card['device']['alias']),
-              selected: c.selection.contains(card['device']['id']),
-              multiple: true,
-              onTap: c.busy
-                  ? null
-                  : () {
-                      setState(() {
-                        final id = card['device']['id'] as String;
-                        if (!c.selection.remove(id)) c.selection.add(id);
-                      });
-                    },
-            ),
-          Blocks(
-            screenFor(id)['blocks'] as List,
-            onAction: action,
-            fields: fields,
-            choices: choices,
-            values: values,
-            onChanged: changed,
-          ),
+    if (id == 'R03' || (id == 'C12' && c.batchResult == null)) {
+      final batch = id == 'C12';
+      final candidates = batch
+          ? batchPowerCards
+          : c.cards.where(
+              (card) => c.preferences.deviceVisible(card['device']['id']),
+            );
+      final blocks = screenFor(id)['blocks'] as List;
+      return Blocks(
+        [
+          if (batch) ...blocks.take(2),
+          ['section', 'Devices'],
+          if (batch && candidates.isEmpty)
+            ['note', 'No devices can use this power action.'],
+          for (final card in candidates)
+            [
+              'widget',
+              ChoiceTile(
+                key: ValueKey('select-device:${card['device']['id']}'),
+                label: LiteralText(card['device']['alias']),
+                selected: c.selection.contains(card['device']['id']),
+                multiple: true,
+                onTap: c.busy
+                    ? null
+                    : () {
+                        setState(() {
+                          final id = card['device']['id'] as String;
+                          if (!c.selection.remove(id)) c.selection.add(id);
+                        });
+                      },
+              ),
+            ],
+          ...blocks.skip(batch ? 2 : 0),
         ],
+        onAction: action,
+        fields: fields,
+        choices: choices,
+        values: values,
+        onChanged: changed,
+        onPage: true,
       );
+    }
     if (id == 'D10') {
       final cards = c.visibleCards;
       Future<void> move(int from, int to) async {
@@ -2771,10 +2832,11 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
                   : LiteralText(c.roomName(c.filter)),
             }),
             color: muted,
+            onPage: true,
           ),
           const SizedBox(height: 12),
           if (cards.isEmpty)
-            const Copy('No devices in this view.')
+            const Copy('No devices in this view.', onPage: true)
           else
             Surface(
               radius: 18,
@@ -2862,6 +2924,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
           const Copy(
             'Room membership stays unchanged. Hidden devices retain their position.',
             color: muted,
+            onPage: true,
           ),
           const SizedBox(height: 12),
           ActionButton('Done', onPressed: () => action('Back')),
@@ -2876,7 +2939,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
               c.historyState == LocalLoadState.idle)
             const Center(child: CircularProgressIndicator())
           else if (c.historyState == LocalLoadState.failed) ...[
-            const Copy('Could not load operations.'),
+            const Copy('Could not load operations.', onPage: true),
             ActionButton(
               'Retry History',
               onPressed: () => action('Retry History'),
@@ -2884,14 +2947,20 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
           ] else if (c.history.isEmpty)
             const Copy(
               'No retained operations. This does not prove that no past action occurred.',
+              onPage: true,
             )
           else
             Rows([
               for (final receipt in c.history)
                 [
-                  LiteralText(receiptDeviceName(receipt)),
-                  UiMessage('{action} · {outcome} · {time}', {
-                    'action': UiMessage(receiptActionLabel(receipt)),
+                  switch (receiptActionSummary(receipt)) {
+                    final summary? => UiMessage('{device} · {action}', {
+                      'device': receiptDeviceName(receipt),
+                      'action': summary,
+                    }),
+                    null => receiptDeviceName(receipt),
+                  },
+                  UiMessage('{outcome} · {time}', {
                     'outcome': UiMessage(outcomeLabel(receipt['status'])),
                     'time': receiptLocalTime(receipt['completed_at']),
                   }),
@@ -2902,19 +2971,22 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
             const Copy(
               'Select an operation to inspect its retained evidence.',
               color: muted,
+              onPage: true,
             ),
         ],
       );
     return null;
   }
 
-  String receiptDeviceName(Json receipt) {
+  Object receiptDeviceName(Json receipt) {
     for (final card in c.cards) {
       if (card['device']['id'] == receipt['device_id']) {
-        return card['preferences']['alias'] ?? card['device']['alias'];
+        return LiteralText(
+          card['preferences']['alias'] ?? card['device']['alias'],
+        );
       }
     }
-    return 'Retained device';
+    return const UiMessage('Retained device');
   }
 
   @override

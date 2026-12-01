@@ -25,20 +25,39 @@ class DeviceOptionGrid extends StatelessWidget {
         return Wrap(spacing: 8, runSpacing: 0, children: children);
       }
       var minimumWidth = 48.0;
-      for (final label in labels) {
+      final theme = Theme.of(context);
+      for (var i = 0; i < labels.length; i++) {
+        final child = children[i];
+        final chip = child is ChoiceChip ? child : null;
+        final style = theme.textTheme.labelLarge
+            ?.merge(ChipTheme.of(context).labelStyle)
+            .merge(chip?.labelStyle);
         final painter = TextPainter(
           text: TextSpan(
-            text: label,
-            style: DefaultTextStyle.of(context).style.copyWith(
-              fontSize: fontSize,
-              height: DeviceTypography.lineHeight,
+            text: labels[i],
+            style: (style ?? DefaultTextStyle.of(context).style).copyWith(
+              fontSize: chip?.labelStyle?.fontSize ?? fontSize,
+              height: chip?.labelStyle?.height ?? DeviceTypography.lineHeight,
             ),
           ),
           textDirection: Directionality.of(context),
           textScaler: MediaQuery.textScalerOf(context),
         )..layout();
-        // Reserve the selection mark and compact padding for every value.
-        final width = painter.width + 40;
+        // Reserve the same mark and insets in selected and unselected cells.
+        final direction = Directionality.of(context);
+        final chipTheme = ChipTheme.of(context);
+        final padding =
+            (chip?.padding ?? chipTheme.padding ?? const EdgeInsets.all(8))
+                .resolve(direction)
+                .horizontal;
+        final labelPadding =
+            (chip?.labelPadding ??
+                    chipTheme.labelPadding ??
+                    const EdgeInsets.symmetric(horizontal: 8))
+                .resolve(direction)
+                .horizontal;
+        final width =
+            painter.width.ceilToDouble() + padding + labelPadding + 24 + 2;
         if (width > minimumWidth) minimumWidth = width;
         painter.dispose();
       }

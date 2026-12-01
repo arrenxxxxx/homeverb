@@ -21,6 +21,8 @@ class ReceiptFixture implements CoreClient {
     ...fixture('command-result.completion'),
     'request_id': 'second-request',
     'device_id': 'second-device',
+    'capability': 'vendor.midea.ac',
+    'action': 'set_fan_speed',
   };
   @override
   Future<dynamic> call(String method, [Json fields = const {}]) async {
@@ -121,7 +123,7 @@ void main() {
       expect(rows.where((row) => row[0] == 'Action').single[1], 'Operation');
       expect(
         rows.where((row) => row[0] == 'Recorded').single[1],
-        receiptTime(receipt['completed_at']),
+        receiptLocalTime(receipt['completed_at']),
       );
     }
   });
@@ -153,9 +155,15 @@ void main() {
         await tester.pumpAndSettle();
         await app.currentState!.go('S05');
         await tester.pumpAndSettle();
-        expect(find.text('Same name'), findsNWidgets(2));
+        expect(find.text('Same name'), findsOneWidget);
+        expect(find.text('Same name · Set fan speed'), findsOneWidget);
+        expect(find.textContaining('Operation · '), findsNothing);
+        final time = receiptLocalTime(core.second['completed_at']);
+        expect(find.text('Verified · $time'), findsOneWidget);
         await tap(find.byKey(const ValueKey('receipt:second-request')));
         expect(controller.receipt, same(core.second));
+        expect(find.text(time), findsWidgets);
+        expect(find.text('Set fan speed'), findsOneWidget);
         expect(find.text('Correlated completion'), findsOneWidget);
         await tap(find.byTooltip('Back'));
         await tap(find.byKey(ValueKey('receipt:${core.parent['request_id']}')));

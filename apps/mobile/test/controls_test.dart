@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:homeverb_mobile/controller.dart';
 import 'package:homeverb_mobile/controls.dart';
 import 'package:homeverb_mobile/main.dart';
+import 'package:homeverb_mobile/localization.dart';
+import 'package:homeverb_mobile/skin.dart';
 import 'package:homeverb_mobile/native_client.dart';
 import 'package:homeverb_mobile/preferences.dart';
 import 'package:homeverb_mobile/screens.dart' hide Json;
@@ -228,6 +230,136 @@ class ControlsFixture implements CoreClient {
 }
 
 void main() {
+  testWidgets(
+    'Capability form localizes observations and submits exact decimal drafts',
+    (tester) async {
+      await LocaleSettings.setLocale(AppLocale.zhCn);
+      addTearDown(() => LocaleSettings.setLocale(AppLocale.enUs));
+      final gate = Completer<bool>();
+      Json? submitted;
+      var cancels = 0;
+      final definition = capability('climate', {}, {
+        'set': setter(
+          {
+            'target_temperature': {
+              'type': 'number',
+              'minimum': 20,
+              'maximum': 27,
+              'multipleOf': 0.1,
+            },
+            'mode': {
+              'type': 'string',
+              'enum': ['cool', 'heat'],
+            },
+          },
+          required: ['target_temperature'],
+        ),
+      });
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            theme: windowTheme(skinId: 'sky_blue'),
+            highContrastTheme: windowTheme(
+              skinId: 'sky_blue',
+              highContrast: true,
+            ),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: CapabilityActionForm(
+                  capability: definition,
+                  action: 'set',
+                  observation: (key) => {
+                    'value': key == 'climate.mode' ? 'cool' : 22.5,
+                  },
+                  initialSelection: const {'target_temperature': 24.2},
+                  onSubmit: (args) {
+                    submitted = args;
+                    return gate.future;
+                  },
+                  onCancel: () => cancels++,
+                  error: () => null,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final slider = find.byKey(
+        const ValueKey('parameter-slider:target_temperature'),
+      );
+      final field = find.byKey(const ValueKey('parameter:target_temperature'));
+      final heat = find.byKey(const ValueKey('parameter:mode:heat'));
+      final observedText = localize(
+        tester.element(field),
+        const UiMessage('Observed: {value}', {'value': UiMessage('Cool')}),
+      );
+      expect(observedText, isNot(contains('cool')));
+      expect(find.text(observedText), findsOneWidget);
+      expect(tester.widget<TextField>(field).controller!.text, '24.2');
+      expect(tester.widget<Slider>(slider).value, 24.2);
+      expect(
+        tester.widget<ChoiceChip>(heat).backgroundColor,
+        skinRegistry['sky_blue']!.secondaryColor,
+      );
+      expect(
+        tester.widget<ChoiceChip>(heat).selectedColor,
+        skinRegistry['sky_blue']!.accentColor,
+      );
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(highContrast: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<ChoiceChip>(heat).backgroundColor, Colors.white);
+      expect(tester.widget<ChoiceChip>(heat).selectedColor, Colors.black);
+      tester.widget<Slider>(slider).onChanged!(23.399999999999995);
+      await tester.pump();
+      expect(tester.widget<TextField>(field).controller!.text, '23.4');
+      final buttons = tester
+          .widgetList<ActionButton>(find.byType(ActionButton))
+          .toList();
+      buttons.first.onPressed!();
+      await tester.pump();
+      expect(submitted, {'target_temperature': 23.4});
+      expect(
+        tester
+            .widgetList<ActionButton>(find.byType(ActionButton))
+            .last
+            .onPressed,
+        isNull,
+      );
+      expect(tester.widget<ChoiceChip>(heat).onSelected, isNull);
+      expect(cancels, 0);
+      gate.complete(true);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widgetList<ActionButton>(find.byType(ActionButton))
+            .last
+            .onPressed,
+        isNotNull,
+      );
+    },
+  );
+
+  test('Described fallback stays visible and inert while busy', () async {
+    final core = ControlsFixture();
+    final controller = HomeController(core, LocalPreferences.memory());
+    addTearDown(controller.dispose);
+    await controller.initialize();
+    await controller.selectDevice(core.device['id']);
+    List<dynamic> lightAction() {
+      final card = describedControls(controller).first;
+      return (card[2] as List).last as List;
+    }
+
+    expect(lightAction()[2], 'control:0:set');
+    controller.busy = true;
+    expect(lightAction()[0], 'Set');
+    expect(lightAction()[2], isNull);
+  });
+
   test('property labels do not reuse parameterized navigation templates', () {
     expect(controlLabel('mode'), 'Mode');
     expect(controlLabel('model'), 'Model');
@@ -355,8 +487,21 @@ void main() {
         expect(find.byKey(const ValueKey('control:4:start')), findsNothing);
         await open(0, 'set');
         expect(
-          find.byKey(const ValueKey('parameter-slider:brightness')),
-          findsNothing,
+          tester
+              .widget<Slider>(
+                find.byKey(const ValueKey('parameter-slider:brightness')),
+              )
+              .value,
+          35,
+        );
+        await enter('brightness', '');
+        expect(
+          tester
+              .widget<Slider>(
+                find.byKey(const ValueKey('parameter-slider:brightness')),
+              )
+              .value,
+          35,
         );
         await tap(find.text('Apply'));
         expect(find.textContaining('Choose at least'), findsOneWidget);
@@ -480,9 +625,11 @@ void main() {
           count + 1,
         );
         await tester.ensureVisible(find.text('Cancel'));
+        final cancel = find.widgetWithText(ActionButton, 'Cancel');
+        expect(tester.widget<ActionButton>(cancel).onPressed, isNull);
         await tester.tap(find.text('Cancel'));
         await tester.pump();
-        expect(app.currentState!.id, 'C01');
+        expect(app.currentState!.id, 'C10');
         core.executionGate!.complete();
         await tester.pumpAndSettle();
         expect(app.currentState!.id, 'C01');

@@ -1505,5 +1505,9 @@
   "mobile.manageDevice": "Manage device",
   "mobile.showPassword": "Show password",
   "mobile.hidePassword": "Hide password",
-  "mobile.requiredAdditionalOption": "Additional option (required)"
+  "mobile.requiredAdditionalOption": "Additional option (required)",
+  "mobile.destinationRoom": "Destination room",
+  "mobile.noDevicesForPowerAction": "No devices can use this power action.",
+  "mobile.receiptCapabilityAction": "{capability} · {action}",
+  "mobile.receiptDeviceAction": "{device} · {action}"
 }

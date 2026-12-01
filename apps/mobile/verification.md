@@ -3980,3 +3980,56 @@ The local report `/private/tmp/homeverb-gx-apk-verification.json` records the
 pre-commit dirty source build. No installation or real-account check followed.
 Final documentation, repository hygiene, 21 schemas/53 positive/347 negative
 contract cases, commit conventions and `git diff --check` passed.
+
+## Phase 4 App polish on December 2, 2026
+
+The [interaction baseline](../../docs/design/interaction-baseline.md) gates in
+scope were local restoration and missing readings (UX-02 and UX-03), intentional
+refresh (UX-06), card presentation (UX-08), local command feedback (UX-09),
+Toast placement (UX-11), and secondary flows (UX-12).
+
+Startup restores per-component observations through Core's cached read path.
+Search matches all visible rooms and retains the Home room filter. Numeric forms
+retain a usable slider during editing, preserve exact decimal arguments, and
+leave optional observed prefills out of commands until edited. The AC slider
+retains the requested position during execution while the observation stays
+separate. Batch selection uses the existing low-risk boolean power inspection
+and still requires Core planning. Room assignment distinguishes the device
+checklist from the destination radio group. History uses the saved device name
+and any explicitly supplied action label. Operation times use local time in
+both list and detail, and verification evidence retains its UTC display.
+
+Executed on macOS using the pinned Flutter 3.47.7 SDK:
+
+- `fvm flutter analyze` reported no issues.
+- `fvm flutter test --machine` recorded 469 passes and 60 skips. The four
+  known macOS rasterization assertions failed across `button_labels_test.dart`,
+  `control_labels_test.dart` and `field_alignment_test.dart`. There were no
+  other Flutter failures.
+- Eleven new tests cover cached multi-zone and non-power readings, cross-room
+  search and its error Toast, batch eligibility, device and language labels,
+  wrapping status content, AC slider and mode behavior, Sky Blue colors,
+  localized capability forms and decimal drafts, busy fallback actions, and
+  selected-chip sizing. Existing tests also assert refresh pill placement,
+  room selection styling, receipt time consistency, generic readings and
+  dishwasher captions.
+- Production widget captures used fictional cards and bundled Inter in Window
+  Light and Sky Blue at 320, 390 and 430 logical pixels with normal and 200%
+  text. English and Simplified Chinese were rendered, with a local CJK font
+  fixture for the Chinese captures. Home, Search, room assignment, batch power
+  and Settings were inspected, including scrolled content at enlarged text.
+- `python3 scripts/generate_flutter_i18n.py --generate` synchronized the Flutter
+  asset and Dart output. `node packages/presentation/test/i18n.test.mjs` passed.
+- The documentation, contract, repository and commit-convention validators
+  passed. The Python repository suite passed 74 cases.
+- Rust formatting, all-target Clippy and the workspace build passed. The full
+  workspace test run stopped at 14 existing LAN cases that require loopback
+  aliases unavailable on this host. With exactly those cases excluded, the
+  workspace run passed 558 tests with one ignored. The CLI runtime suite ran
+  35 cases with seven platform skips. The native contract suite passed 34
+  methods and 55 fictional examples, including its trusted boundary checks.
+
+The Core API, storage formats, adapter support and write-authority contracts
+are unchanged. This evidence covers local fixtures and the native Mock
+journey. Physical phones, provider accounts, actual appliances and remote CI
+were outside this verification. The working tree was left uncommitted.

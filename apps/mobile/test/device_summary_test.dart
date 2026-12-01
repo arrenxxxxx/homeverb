@@ -83,6 +83,47 @@ void main() {
     );
     expect(localize(context, wash.value), 'Eco wash');
     expect(localize(context, wash.caption), 'Washing · 42 min');
+    final sleeping = summary(
+      device([
+        part('main', [dishwasher, '$dishwasher.details']),
+      ]),
+      {
+        'main': snapshot({
+          '$dishwasher.details.program': 'eco_wash',
+          '$dishwasher.details.cycle_state': 'power_off',
+          '$dishwasher.details.remaining_minutes': 0,
+        }),
+      },
+    );
+    expect(localize(context, sleeping.value), 'Eco wash');
+    expect(localize(context, sleeping.caption), 'Powered off');
+    final legacyPhase = summary(
+      device([
+        part('main', [dishwasher, '$dishwasher.details']),
+      ]),
+      {
+        'main': snapshot({'$dishwasher.details.cycle_state': 'work'}),
+      },
+    );
+    expect(localize(context, legacyPhase.caption), 'Washing');
+
+    for (final (capability, key, value, label) in [
+      ('light', 'brightness', 35, 'Brightness'),
+      ('fan', 'speed', 3, 'Speed'),
+      ('media', 'volume', -19.5, 'Volume'),
+      ('sensor', 'humidity', 48.2, 'Humidity'),
+    ]) {
+      final reading = summary(
+        device([
+          part('main', [capability]),
+        ]),
+        {
+          'main': snapshot({'$capability.$key': value}),
+        },
+      );
+      expect(localize(context, reading.value), '$value');
+      expect(localize(context, reading.caption), label);
+    }
     final absent = summary(
       device([
         part('main', ['climate']),
@@ -129,6 +170,9 @@ void main() {
     };
     final result = deviceSummary(context, device, (id) => values[id]);
     expect(localize(context, result.value), '4°C');
-    expect(localize(context, result.caption), '\u51b7\u85cf\u5ba4\u76ee\u6807\u503c · \u51b7\u51bb\u5ba4\u5f53\u524d -18°C');
+    expect(
+      localize(context, result.caption),
+      '\u51b7\u85cf\u5ba4\u76ee\u6807\u503c · \u51b7\u51bb\u5ba4\u5f53\u524d -18°C',
+    );
   });
 }

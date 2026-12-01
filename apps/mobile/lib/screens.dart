@@ -42,10 +42,12 @@ class HomePullRefresh extends StatefulWidget {
   const HomePullRefresh({
     required this.onRefresh,
     required this.child,
+    required this.headerLink,
     super.key,
   });
   final Future<void> Function() onRefresh;
   final Widget child;
+  final LayerLink headerLink;
 
   @override
   State<HomePullRefresh> createState() => _HomePullRefreshState();
@@ -102,32 +104,43 @@ class _HomePullRefreshState extends State<HomePullRefresh> {
           ),
           if (label != null)
             Positioned(
-              top: 4,
+              top: 0,
               left: 0,
               right: 0,
-              child: IgnorePointer(
-                child: Center(
-                  child: Material(
-                    color: skinOf(context).cardColor,
-                    borderRadius: BorderRadius.circular(12),
-                    elevation: 2,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (pending) ...[
-                            const SizedBox.square(
-                              dimension: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
+              child: CompositedTransformFollower(
+                link: widget.headerLink,
+                showWhenUnlinked: false,
+                targetAnchor: Alignment.bottomCenter,
+                followerAnchor: Alignment.topCenter,
+                offset: const Offset(0, 4),
+                child: IgnorePointer(
+                  child: Center(
+                    child: Material(
+                      color: skinOf(context).cardColor,
+                      borderRadius: BorderRadius.circular(12),
+                      elevation: 2,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (pending) ...[
+                              const SizedBox.square(
+                                dimension: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                            ],
+                            Flexible(
+                              child: Copy(label, size: 12, paragraph: true),
                             ),
-                            const SizedBox(width: 8),
                           ],
-                          Copy(label, size: 12),
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -183,6 +196,7 @@ class ScreenView extends StatelessWidget {
     choices: choices,
     values: values,
     onChanged: onChanged,
+    onPage: (screenOverride ?? catalog.ui(id))['base'] == null,
     skinPreview: id == 'S11'
         ? ScreenView(
             id: 'D01',
@@ -226,12 +240,14 @@ class ScreenView extends StatelessWidget {
     final refreshable =
         onHomeRefresh != null &&
         const {'D01', 'D03', 'D11', 'D12'}.contains(id);
+    final headerLink = LayerLink();
     Widget wrapRefresh(Widget child) => refreshable
         ? HomePullRefresh(
             key: ValueKey(
               home is DeviceHome ? (home as DeviceHome).filter : null,
             ),
             onRefresh: onHomeRefresh!,
+            headerLink: headerLink,
             child: child,
           )
         : child;
@@ -470,80 +486,83 @@ class ScreenView extends StatelessWidget {
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
                                   children: [
-                                    Row(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Expanded(
-                                          child: Semantics(
-                                            header: true,
-                                            namesRoute: true,
-                                            child: Copy(
-                                              header,
-                                              color:
-                                                  (MediaQuery.highContrastOf(
-                                                    context,
-                                                  )
-                                                  ? ink
-                                                  : skinOf(
-                                                      context,
-                                                    ).onBackground),
-                                              size: root != null
-                                                  ? (id == 'P01'
-                                                        ? 28
-                                                        : (compactHome
-                                                              ? 25
-                                                              : 30))
-                                                  : 25,
-                                              bold: true,
-                                            ),
-                                          ),
-                                        ),
-                                        if (root == 'Devices') ...[
-                                          SizedBox(
-                                            height: 36,
-                                            width: 45,
-                                            child: Transform.translate(
-                                              offset: const Offset(8.5, -2),
-                                              child: IconAction(
-                                                'search',
-                                                'Search',
-                                                () => onAction('Search'),
+                                    CompositedTransformTarget(
+                                      link: headerLink,
+                                      child: Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Expanded(
+                                            child: Semantics(
+                                              header: true,
+                                              namesRoute: true,
+                                              child: Copy(
+                                                header,
                                                 color:
-                                                    MediaQuery.highContrastOf(
+                                                    (MediaQuery.highContrastOf(
                                                       context,
                                                     )
                                                     ? ink
                                                     : skinOf(
                                                         context,
-                                                      ).onBackground,
-                                                size: 22,
+                                                      ).onBackground),
+                                                size: root != null
+                                                    ? (id == 'P01'
+                                                          ? 28
+                                                          : (compactHome
+                                                                ? 25
+                                                                : 30))
+                                                    : 25,
+                                                bold: true,
                                               ),
                                             ),
                                           ),
-                                          SizedBox(
-                                            height: 36,
-                                            width: 45,
-                                            child: Transform.translate(
-                                              offset: const Offset(9, -2.5),
-                                              child: IconAction(
-                                                'plus',
-                                                'Add device',
-                                                () => onAction('Add device'),
-                                                color:
-                                                    MediaQuery.highContrastOf(
-                                                      context,
-                                                    )
-                                                    ? ink
-                                                    : skinOf(
+                                          if (root == 'Devices') ...[
+                                            SizedBox(
+                                              height: 36,
+                                              width: 45,
+                                              child: Transform.translate(
+                                                offset: const Offset(8.5, -2),
+                                                child: IconAction(
+                                                  'search',
+                                                  'Search',
+                                                  () => onAction('Search'),
+                                                  color:
+                                                      MediaQuery.highContrastOf(
                                                         context,
-                                                      ).onBackground,
-                                                size: 23,
+                                                      )
+                                                      ? ink
+                                                      : skinOf(
+                                                          context,
+                                                        ).onBackground,
+                                                  size: 22,
+                                                ),
                                               ),
                                             ),
-                                          ),
+                                            SizedBox(
+                                              height: 36,
+                                              width: 45,
+                                              child: Transform.translate(
+                                                offset: const Offset(9, -2.5),
+                                                child: IconAction(
+                                                  'plus',
+                                                  'Add device',
+                                                  () => onAction('Add device'),
+                                                  color:
+                                                      MediaQuery.highContrastOf(
+                                                        context,
+                                                      )
+                                                      ? ink
+                                                      : skinOf(
+                                                          context,
+                                                        ).onBackground,
+                                                  size: 23,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
                                         ],
-                                      ],
+                                      ),
                                     ),
                                     SizedBox(
                                       height: root == 'Devices'
@@ -571,6 +590,7 @@ class ScreenView extends StatelessWidget {
                                         child: Copy(
                                           ui['subtitle'],
                                           color: muted,
+                                          onPage: true,
                                         ),
                                       ),
                                       const SizedBox(height: 9),
@@ -884,7 +904,9 @@ class ScreenView extends StatelessWidget {
   );
   Widget _rail(String root, BuildContext context) => Container(
     width: 88,
-    color: const Color(0xfff4f0e8),
+    color: MediaQuery.highContrastOf(context)
+        ? Colors.white
+        : skinOf(context).cardColor,
     child: SingleChildScrollView(
       child: Column(
         children: [
@@ -908,7 +930,9 @@ class ScreenView extends StatelessWidget {
                     constraints: const BoxConstraints(minHeight: 72),
                     padding: const EdgeInsets.only(top: 16, bottom: 10),
                     decoration: BoxDecoration(
-                      color: root == entry.key ? const Color(0xffe7d3c4) : null,
+                      color: root == entry.key
+                          ? skinOf(context).secondaryColor
+                          : null,
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Column(
@@ -989,11 +1013,6 @@ class DeviceHome extends StatelessWidget {
                     bold: true,
                     color: foreground,
                   ),
-                ),
-                Positioned(
-                  left: 81,
-                  top: 0,
-                  child: Copy('⌄', size: 16, color: foreground),
                 ),
                 Positioned(
                   right: -12,
@@ -1130,20 +1149,14 @@ class DeviceHome extends StatelessWidget {
       children: [
         Row(
           children: [
-            Flexible(
+            Expanded(
               child: Copy('My home', size: 16, bold: true, color: foreground),
             ),
-            const SizedBox(width: 8),
-            Icon(Icons.keyboard_arrow_down, size: 16, color: foreground),
-            const Spacer(),
-            SizedBox(
-              height: 32,
-              child: IconAction(
-                'settings',
-                'Manage rooms',
-                () => onAction('Manage rooms'),
-                color: secondary,
-              ),
+            IconAction(
+              'settings',
+              'Manage rooms',
+              () => onAction('Manage rooms'),
+              color: secondary,
             ),
           ],
         ),

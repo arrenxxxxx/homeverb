@@ -74,7 +74,23 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
       expect(calls, 1);
-      expect(find.text('Refreshing devices…'), findsOneWidget);
+      final pill = find.text('Refreshing devices…');
+      expect(pill, findsOneWidget);
+      final header = find.byType(CompositedTransformTarget);
+      expect(
+        tester.getTopLeft(pill).dy,
+        greaterThan(tester.getBottomLeft(header).dy),
+      );
+      if (id == 'D01') {
+        for (final tooltip in ['Search', 'Add device']) {
+          expect(
+            tester
+                .getRect(pill)
+                .overlaps(tester.getRect(find.byTooltip(tooltip))),
+            isFalse,
+          );
+        }
+      }
       gate.complete();
       await tester.pumpAndSettle();
       expect(find.text('Refreshing devices…'), findsNothing);
@@ -130,6 +146,19 @@ void main() {
         cards: const SizedBox(),
       ),
     );
+    for (final scale in [1.0, 2.0]) {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      await tester.pumpAndSettle();
+      expect(find.text('My home'), findsOneWidget);
+      expect(find.text('⌄'), findsNothing);
+      expect(find.byIcon(Icons.keyboard_arrow_down), findsNothing);
+      expect(
+        tester.getSize(find.byTooltip('Manage rooms')).height,
+        greaterThanOrEqualTo(48),
+      );
+    }
+    tester.platformDispatcher.clearTextScaleFactorTestValue();
+    await tester.pumpAndSettle();
     await tester.drag(find.byType(ListView).first, const Offset(-150, 0));
     await tester.pumpAndSettle();
     expect(calls, 0);

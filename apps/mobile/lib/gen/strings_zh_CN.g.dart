@@ -1540,4 +1540,8 @@ class TranslationsZhCn extends Translations with BaseTranslations<AppLocale, Tra
 	@override String get mobileShowPassword => '\u663e\u793a\u5bc6\u7801';
 	@override String get mobileHidePassword => '\u9690\u85cf\u5bc6\u7801';
 	@override String get mobileRequiredAdditionalOption => '\u9644\u52a0\u9009\u9879\uff08\u5fc5\u9009\uff09';
+	@override String get mobileDestinationRoom => '\u76ee\u6807\u623f\u95f4';
+	@override String get mobileNoDevicesForPowerAction => '\u6ca1\u6709\u8bbe\u5907\u652f\u6301\u6b64\u7535\u6e90\u64cd\u4f5c\u3002';
+	@override String mobileReceiptCapabilityAction({required Object capability, required Object action}) => '${capability} \u00b7 ${action}';
+	@override String mobileReceiptDeviceAction({required Object device, required Object action}) => '${device} \u00b7 ${action}';
 }

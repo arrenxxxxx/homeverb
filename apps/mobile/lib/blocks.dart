@@ -13,6 +13,7 @@ class Blocks extends StatelessWidget {
     required this.choices,
     required this.values,
     this.onChanged,
+    this.onPage = false,
     this.skinPreview,
     super.key,
   });
@@ -22,6 +23,7 @@ class Blocks extends StatelessWidget {
   final Map<String, int> choices;
   final Map<String, double> values;
   final VoidCallback? onChanged;
+  final bool onPage;
   final Widget? skinPreview;
   @override
   Widget build(BuildContext context) => Column(
@@ -39,7 +41,7 @@ class Blocks extends StatelessWidget {
       case 'note':
         final note = Padding(
           padding: const EdgeInsets.fromLTRB(2, 2, 2, 10),
-          child: Copy(b[1], color: muted, paragraph: true),
+          child: Copy(b[1], color: muted, onPage: onPage, paragraph: true),
         );
         return b.length > 2
             ? Semantics(
@@ -50,7 +52,7 @@ class Blocks extends StatelessWidget {
       case 'section':
         return Padding(
           padding: const EdgeInsets.fromLTRB(3, 4, 3, 7),
-          child: Copy(b[1], size: 10, color: muted, bold: true),
+          child: Copy(b[1], size: 10, color: muted, onPage: onPage, bold: true),
         );
       case 'link':
         return Align(
@@ -64,7 +66,9 @@ class Blocks extends StatelessWidget {
             onPressed: () => onAction(b[1]),
             child: Copy(
               b[1],
-              color: skinAccent(context),
+              color: onPage
+                  ? pageInk(context, skinAccent(context))
+                  : skinAccent(context),
               bold: true,
               control: true,
             ),
@@ -140,25 +144,34 @@ class Blocks extends StatelessWidget {
         );
       case 'field':
         final label = b[1] as String;
-        final hint = label == 'Account name' ? label : 'Search by name';
+        final searching = label == 'Search devices';
+        final hint = localize(context, searching ? 'Search by name' : label);
+        final hasError = b.length > 3 && b[3] != null && b[3] != '';
+        final submitAction = b.length > 4 ? b[4] as String? : null;
         final field = fields.putIfAbsent(
           label,
           () => TextEditingController(text: b[2]),
         );
         return Padding(
-          padding: EdgeInsets.only(bottom: b.length > 3 ? 2 : 16),
+          padding: EdgeInsets.only(bottom: hasError ? 2 : 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: Copy(label, size: 12, color: muted, paragraph: true),
+                child: Copy(
+                  label,
+                  size: 12,
+                  color: muted,
+                  onPage: onPage,
+                  paragraph: true,
+                ),
               ),
               const SizedBox(height: 5.2),
               Surface(
                 radius: 14,
-                border: b.length > 3 ? const Color(0xffae452d) : null,
-                borderWidth: b.length > 3 ? 1 : .6,
+                border: hasError ? const Color(0xffae452d) : null,
+                borderWidth: hasError ? 1 : .6,
                 child: Semantics(
                   label: localize(context, label),
                   child: ValueListenableBuilder<TextEditingValue>(
@@ -168,6 +181,13 @@ class Blocks extends StatelessWidget {
                       textAlignVertical: TextAlignVertical.center,
                       key: ValueKey('field:$label'),
                       onChanged: (_) => onChanged?.call(),
+                      autofocus: searching,
+                      textInputAction: searching
+                          ? TextInputAction.search
+                          : TextInputAction.done,
+                      onSubmitted: submitAction == null
+                          ? null
+                          : (_) => onAction(submitAction),
                       keyboardType: label == 'Target temperature'
                           ? const TextInputType.numberWithOptions(
                               decimal: true,
@@ -181,8 +201,8 @@ class Blocks extends StatelessWidget {
                           value.text.isEmpty ? hint : value.text,
                         ),
                         border: InputBorder.none,
-                        hintText: localize(context, hint),
-                        suffixIcon: label.startsWith('Search')
+                        hintText: hint,
+                        suffixIcon: searching && value.text.isNotEmpty
                             ? IconButton(
                                 tooltip: localize(context, 'Clear search'),
                                 onPressed: () {
@@ -197,7 +217,7 @@ class Blocks extends StatelessWidget {
                   ),
                 ),
               ),
-              if (b.length > 3)
+              if (hasError)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(2, 9, 2, 0),
                   child: Copy(
@@ -431,54 +451,6 @@ class Blocks extends StatelessWidget {
           'neutral': [Color(0xffe7ebea), Color(0xff4c6067)],
         };
         final colors = palette[b[3]]!;
-        if (MediaQuery.textScalerOf(context).scale(13) <= 13) {
-          return LayoutBuilder(
-            builder: (context, constraints) {
-              final text = TextPainter(
-                text: TextSpan(
-                  text: localize(context, b[2]),
-                  style: const TextStyle(fontFamily: 'Inter', fontSize: 12),
-                ),
-                textDirection: Directionality.of(context),
-              )..layout();
-              final lines = (text.width / (constraints.maxWidth - 32))
-                  .ceil()
-                  .clamp(1, 100);
-              text.dispose();
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 13),
-                child: Container(
-                  height: 52 + lines * 17.0,
-                  decoration: BoxDecoration(
-                    color: colors[0],
-                    borderRadius: BorderRadius.circular(17),
-                  ),
-                  child: Stack(
-                    children: [
-                      Positioned(
-                        top: 15,
-                        left: 16,
-                        right: 16,
-                        child: Copy(
-                          b[1],
-                          size: 14,
-                          bold: true,
-                          color: colors[1],
-                        ),
-                      ),
-                      Positioned(
-                        top: 39,
-                        left: 16,
-                        right: 16,
-                        child: Copy(b[2], size: 12, color: colors[1]),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          );
-        }
         return Padding(
           padding: const EdgeInsets.only(bottom: 13),
           child: Container(

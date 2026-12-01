@@ -5,6 +5,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:homeverb_mobile/screens.dart';
+import 'package:homeverb_mobile/blocks.dart';
+import 'package:homeverb_mobile/device_readings.dart';
 import 'package:homeverb_mobile/skin.dart';
 
 void main() {
@@ -141,6 +143,92 @@ void main() {
       tester.view.resetDevicePixelRatio();
     }
   });
+
+  testWidgets(
+    'Sky Blue uses page foreground and skin surfaces in the wide layout',
+    (tester) async {
+      const note = 'Saved device observations';
+      final skin = skinRegistry['sky_blue']!;
+      tester.view.physicalSize = const Size(840, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: windowTheme(skinId: 'sky_blue'),
+          highContrastTheme: windowTheme(
+            skinId: 'sky_blue',
+            highContrast: true,
+          ),
+          home: Scaffold(
+            body: ScreenView(
+              id: 'S01',
+              catalog: catalog,
+              onAction: (_) {},
+              fields: {},
+              choices: {},
+              values: {},
+              screenOverride: {...catalog.ui('S01'), 'subtitle': note},
+              home: Blocks(
+                [
+                  ['note', note],
+                  ['section', 'PREFERENCES'],
+                  [
+                    'widget',
+                    DeviceReadings(children: [Text('Fixture reading')]),
+                  ],
+                ],
+                onAction: (_) {},
+                fields: {},
+                choices: {},
+                values: {},
+                onPage: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final label in [note, 'PREFERENCES']) {
+        final text = tester.widgetList<Text>(find.text(label));
+        expect(text, isNotEmpty);
+        expect(text.every((v) => v.style?.color == skin.onBackground), isTrue);
+      }
+      final reading = find
+          .descendant(
+            of: find.byType(DeviceReadings),
+            matching: find.byType(DecoratedBox),
+          )
+          .first;
+      expect(
+        (tester.widget<DecoratedBox>(reading).decoration as BoxDecoration)
+            .color,
+        skin.cardColor,
+      );
+      expect(
+        tester
+            .widgetList<Container>(find.byType(Container))
+            .any(
+              (container) =>
+                  container.constraints?.maxWidth == 88 &&
+                  container.color == skin.cardColor,
+            ),
+        isTrue,
+      );
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(highContrast: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widgetList<Text>(find.text(note))
+            .every((v) => v.style?.color == Colors.black),
+        isTrue,
+      );
+    },
+  );
 
   testWidgets(
     'changing the system contrast preference restores the original skin',

@@ -194,6 +194,7 @@ void main() {
     'background cancels and fences old replies and resume starts a new interval',
     (tester) async {
       final (core, c) = await setup();
+      final cached = Map.of(c.snapshots);
       core.liveGate = Completer<void>();
       await tester.pump(const Duration(seconds: 3));
       c.setForeground(false);
@@ -201,7 +202,7 @@ void main() {
       await tester.pump(const Duration(seconds: 12));
       expect(core.foregrounds, [false]);
       expect(core.liveReads, hasLength(1));
-      expect(c.snapshots, isEmpty);
+      expect(c.snapshots, cached);
       c.setForeground(true);
       await tester.pump(const Duration(seconds: 2));
       expect(core.liveReads, hasLength(1));
@@ -279,6 +280,7 @@ void main() {
     'leaving a device view cancels late reads and disposal stops scheduling',
     (tester) async {
       final (core, c) = await setup();
+      final cached = Map.of(c.snapshots);
       core.liveGate = Completer<void>();
       await tester.pump(const Duration(seconds: 3));
       c.cancelPending();
@@ -286,7 +288,7 @@ void main() {
       core.liveGate!.complete();
       await tester.pump(const Duration(seconds: 30));
       expect(core.liveReads, hasLength(1));
-      expect(c.snapshots, isEmpty);
+      expect(c.snapshots, cached);
       c.setAutomaticRefreshView(StateRefreshView.cards);
       c.stopAutomaticRefresh();
       await tester.pump(const Duration(seconds: 6));

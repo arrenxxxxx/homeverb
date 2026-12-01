@@ -260,7 +260,13 @@ void main() {
       expect(core.calls.map((v) => v['method']), [
         'list_rooms',
         'list_device_cards',
+        'read_state',
+        'read_state',
       ]);
+      expect(
+        core.calls.skip(2).map((call) => (call['component'], call['cached'])),
+        [('fridge', true), ('freezer', true)],
+      );
       c.dispose();
     },
   );

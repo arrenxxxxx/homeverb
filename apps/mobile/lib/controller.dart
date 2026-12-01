@@ -8,7 +8,7 @@ import 'account_identity.dart';
 
 enum LocalCleanup { cachedState, executionHistory }
 
-enum StateRefreshView { none, cards, device }
+enum StateRefreshView { none, cards, search, device }
 
 enum LocalLoadState { idle, loading, ready, failed }
 
@@ -67,7 +67,9 @@ class HomeController extends ChangeNotifier {
 
   /// Changing the visible cards invalidates any in-flight automatic cycle.
   void visibleCardsChanged() {
-    if (_automaticRefreshView != StateRefreshView.cards) return;
+    if (_automaticRefreshView != StateRefreshView.cards &&
+        _automaticRefreshView != StateRefreshView.search)
+      return;
     _pauseAutomaticRefresh();
     _scheduleAutomaticRefresh();
   }
@@ -110,9 +112,9 @@ class HomeController extends ChangeNotifier {
         client == core;
     if (!current()) return;
     try {
-      final devices = _automaticRefreshView == StateRefreshView.cards
-          ? visibleCards.map((card) => card['device'] as Json).toList()
-          : [if (description?['device'] case final Json device) device];
+      final devices = _automaticRefreshView == StateRefreshView.device
+          ? [if (description?['device'] case final Json device) device]
+          : visibleCards.map((card) => card['device'] as Json).toList();
       for (final device in devices) {
         final parts = device['components'] as List? ?? [];
         if (device['support_status'] == 'unsupported' || parts.isEmpty)
@@ -314,22 +316,8 @@ class HomeController extends ChangeNotifier {
         for (final entry in choices.entries) {
           _cardPowerChoices[(id, entry.key)] = entry.value;
         }
-        final cached =
-            await client.call('read_state', {
-                  'device': id,
-                  'component': componentId,
-                  'connection': preferences.route(id),
-                  'cached': true,
-                })
-                as Json;
-        requireCurrent();
-        if (cached['device_id'] == id &&
-            cached['component_id'] == componentId) {
-          snapshots[id] = cached;
-          _componentSnapshots[(id, componentId)] = cached;
-        }
       } catch (_) {
-        // Optional local inspection/cache failures never trigger live fallback.
+        // Optional local inspection failures leave quick controls unavailable.
         requireCurrent();
       }
     }
@@ -742,7 +730,48 @@ class HomeController extends ChangeNotifier {
     }
     rooms = (results[0] as List).cast<Json>();
     cards = (results[1] as List).cast<Json>();
+    await _loadCardSnapshots(client, epoch);
     await _loadCardPower();
+  }
+
+  Future<void> _loadCardSnapshots(CoreClient client, int epoch) async {
+    void requireCurrent() {
+      if (_disposed || !_foreground || epoch != _readEpoch || client != core) {
+        throw NativeFailure('CANCELLED', 'Local device loading was cancelled.');
+      }
+    }
+
+    for (final card in cards) {
+      requireCurrent();
+      final device = card['device'] as Json;
+      if (device['support_status'] == 'unsupported') continue;
+      final id = device['id'] as String;
+      final route = preferences.route(id);
+      final parts = device['components'] as List? ?? [];
+      for (final part in parts) {
+        if ((part['capabilities'] as List? ?? []).isEmpty) continue;
+        requireCurrent();
+        final component = part['id'] as String;
+        try {
+          final cached =
+              await client.call('read_state', {
+                    'device': id,
+                    'component': component,
+                    'connection': route,
+                    'cached': true,
+                  })
+                  as Json;
+          requireCurrent();
+          if (cached['device_id'] != id || cached['component_id'] != component)
+            continue;
+          _componentSnapshots[(id, component)] = cached;
+          if (component == parts.first['id']) snapshots[id] = cached;
+        } catch (_) {
+          // A missing component cache does not prevent loading other components.
+          requireCurrent();
+        }
+      }
+    }
   }
 
   Future<bool> initialize() => perform(() async {
@@ -780,7 +809,8 @@ class HomeController extends ChangeNotifier {
   List<Json> get visibleCards => cards.where((c) {
     final device = c['device'] as Json, prefs = c['preferences'] as Json;
     return preferences.deviceVisible(device['id'] as String) &&
-        (filter == 'All' ||
+        (_automaticRefreshView == StateRefreshView.search ||
+            filter == 'All' ||
             prefs['room_id'] == filter ||
             (filter == 'Unassigned' && prefs['room_id'] == null)) &&
         '${device['alias']} ${device['model']} ${roomName(prefs['room_id'])}'
@@ -2377,6 +2407,22 @@ class HomeController extends ChangeNotifier {
       }
     }
   }
+}
+
+// JSON numbers are decimal values. Compare their represented decimal strings
+// using integer arithmetic instead of accepting nearby out-of-step values.
+(BigInt, int) decimalParts(num number) {
+  final parts = number.toString().toLowerCase().split('e');
+  final exponent = parts.length == 2 ? int.parse(parts[1]) : 0;
+  final point = parts[0].indexOf('.');
+  final fraction = point < 0 ? 0 : parts[0].length - point - 1;
+  var digits = BigInt.parse(parts[0].replaceAll('.', ''));
+  final scale = fraction - exponent;
+  if (scale < 0) {
+    digits *= BigInt.from(10).pow(-scale);
+    return (digits, 0);
+  }
+  return (digits, scale);
 }
 
 String? validateValue(dynamic value, Json schema) {

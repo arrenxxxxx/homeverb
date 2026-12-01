@@ -178,9 +178,9 @@ class _ClimateControlsState extends State<ClimateControls>
   Widget scalar(ClimateChoice choice, {bool Function()? canInteract}) {
     final interactive = enabled && (canInteract?.call() ?? true);
     final epoch = c.controlEpoch, lifecycle = selectionEpoch;
-    void choose(Object value) {
+    Future<void> choose(Object value) async {
       if (canInteract?.call() == false) return;
-      send(choice, value, epoch, lifecycle);
+      await send(choice, value, epoch, lifecycle);
     }
 
     final available = choice.available(c);
@@ -238,10 +238,18 @@ class _ClimateControlsState extends State<ClimateControls>
               ? (v) => setState(() => sliderDraft = (choice.signature, snap(v)))
               : null,
           onChangeEnd: interactive
-              ? (v) {
-                  setState(() => sliderDraft = null);
-                  final value = options[snap(v)];
-                  if (value != c.observed(choice.property)) choose(value);
+              ? (v) async {
+                  final draft = (choice.signature, snap(v));
+                  setState(() => sliderDraft = draft);
+                  try {
+                    final value = options[draft.$2];
+                    if (value != c.observed(choice.property))
+                      await choose(value);
+                  } finally {
+                    if (mounted && sliderDraft == draft) {
+                      setState(() => sliderDraft = null);
+                    }
+                  }
                 }
               : null,
         );

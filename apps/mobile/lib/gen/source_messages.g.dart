@@ -1983,6 +1983,16 @@ String? translateSource(
   "Show password" => t.mobileShowPassword,
   "Hide password" => t.mobileHidePassword,
   "Additional option (required)" => t.mobileRequiredAdditionalOption,
+  "Destination room" => t.mobileDestinationRoom,
+  "No devices can use this power action." => t.mobileNoDevicesForPowerAction,
+  "{capability} \u00b7 {action}" => t.mobileReceiptCapabilityAction(
+    action: args["action"] ?? "{action}",
+    capability: args["capability"] ?? "{capability}",
+  ),
+  "{device} \u00b7 {action}" => t.mobileReceiptDeviceAction(
+    action: args["action"] ?? "{action}",
+    device: args["device"] ?? "{device}",
+  ),
   _ => null,
 };
 
@@ -3917,5 +3927,9 @@ String? sourceForKey(String key) => switch (key) {
   "mobile.showPassword" => "Show password",
   "mobile.hidePassword" => "Hide password",
   "mobile.requiredAdditionalOption" => "Additional option (required)",
+  "mobile.destinationRoom" => "Destination room",
+  "mobile.noDevicesForPowerAction" => "No devices can use this power action.",
+  "mobile.receiptCapabilityAction" => "{capability} \u00b7 {action}",
+  "mobile.receiptDeviceAction" => "{device} \u00b7 {action}",
   _ => null,
 };

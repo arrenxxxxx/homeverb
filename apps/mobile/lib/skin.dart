@@ -178,6 +178,13 @@ Color readableInk(BuildContext context, Color color) =>
     ? (color.computeLuminance() >= .5 ? Colors.white : Colors.black)
     : (color == accent ? skinAccent(context) : color);
 
+Color pageInk(BuildContext context, [Color windowColor = ink]) =>
+    MediaQuery.highContrastOf(context)
+    ? ink
+    : skinOf(context).isSky
+    ? skinOf(context).onBackground
+    : windowColor;
+
 Color powerBackground(BuildContext context, bool? state) =>
     MediaQuery.highContrastOf(context)
     ? (state == true ? Colors.white : Colors.black)
@@ -243,6 +250,7 @@ class Copy extends StatelessWidget {
     this.text, {
     this.size = 13,
     this.color = ink,
+    this.onPage = false,
     this.bold = false,
     this.center = false,
     this.control = false,
@@ -254,7 +262,7 @@ class Copy extends StatelessWidget {
   final Object text;
   final double size, lineHeight;
   final Color color;
-  final bool bold, center, control, paragraph;
+  final bool bold, center, control, paragraph, onPage;
   final int? maxLines;
   @override
   Widget build(BuildContext context) {
@@ -269,7 +277,7 @@ class Copy extends StatelessWidget {
       height: lineHeight,
       letterSpacing: 0,
       wordSpacing: 0,
-      color: readableInk(context, color),
+      color: readableInk(context, onPage ? pageInk(context, color) : color),
       fontWeight: bold || MediaQuery.highContrastOf(context)
           ? FontWeight.w600
           : FontWeight.w400,
@@ -1465,21 +1473,35 @@ class ChoiceTile extends StatelessWidget {
                         width: 18,
                         height: 18,
                         decoration: BoxDecoration(
-                          shape: BoxShape.circle,
+                          shape: multiple
+                              ? BoxShape.rectangle
+                              : BoxShape.circle,
+                          borderRadius: multiple
+                              ? BorderRadius.circular(4)
+                              : null,
                           color: selected ? skinAccent(context) : null,
                           border: Border.all(
-                            color: selected
+                            color:
+                                selected || MediaQuery.highContrastOf(context)
                                 ? skinAccent(context)
                                 : const Color(0xffb3b3ac),
                           ),
                         ),
                         child: selected
-                            ? const Center(
-                                child: Glyph(
-                                  'check',
-                                  size: 14,
-                                  color: Colors.white,
-                                ),
+                            ? Center(
+                                child: multiple
+                                    ? const Glyph(
+                                        'check',
+                                        size: 14,
+                                        color: Colors.white,
+                                      )
+                                    : const DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: Colors.white,
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: SizedBox.square(dimension: 8),
+                                      ),
                               )
                             : null,
                       ),

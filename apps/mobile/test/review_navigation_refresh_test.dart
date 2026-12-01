@@ -32,6 +32,8 @@ void main() {
         expect(app.history, isEmpty);
         expect(await app.navigator.currentState!.maybePop(), isFalse);
       }
+      final cached = c.snapshots[core.device['id']];
+      expect(cached?['from_cache'], isTrue);
       core.liveGate = Completer<void>();
       core.calls.clear();
       final refresh = tester
@@ -54,7 +56,7 @@ void main() {
       await refresh;
       await tester.pumpAndSettle();
       expect(core.liveReads, hasLength(1));
-      expect(c.snapshots[core.device['id']], isNull);
+      expect(c.snapshots[core.device['id']], same(cached));
       expect(app.homeRefreshFailure, isNull);
       await app.action('Search');
       await tester.pumpAndSettle();

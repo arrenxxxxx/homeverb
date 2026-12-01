@@ -87,6 +87,12 @@ String? canonicalLocale(Object? value) =>
       _ => null,
     };
 
+String languageDisplayName(String? locale) => switch (locale) {
+  'en-US' => 'English (United States)',
+  'zh-CN' => sourceForKey('mobile.languageName')!,
+  _ => 'System default',
+};
+
 Future<void> applyLocalePreference(String? preference) async {
   if (preference == null) {
     await LocaleSettings.useDeviceLocale();

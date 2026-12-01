@@ -199,7 +199,28 @@ void main() {
       await tester.pumpAndSettle();
       await app.currentState!.go('R03');
       await tester.pumpAndSettle();
-      await tap(find.byKey(const ValueKey('select-device:a')));
+      final checklistItem = find.byKey(const ValueKey('select-device:a'));
+      final destination = find.widgetWithText(ChoiceTile, 'Kitchen');
+      expect(
+        tester.getTopLeft(find.text('Devices').first).dy,
+        lessThan(tester.getTopLeft(checklistItem).dy),
+      );
+      expect(
+        tester.getTopLeft(find.text('Destination room')).dy,
+        lessThan(tester.getTopLeft(destination).dy),
+      );
+      expect(tester.widget<ChoiceTile>(checklistItem).multiple, isTrue);
+      expect(tester.widget<ChoiceTile>(destination).multiple, isFalse);
+      await tap(checklistItem);
+      await tap(destination);
+      expect(
+        find.descendant(of: checklistItem, matching: find.byType(Glyph)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: destination, matching: find.byType(Glyph)),
+        findsNothing,
+      );
       await tap(find.byKey(const ValueKey('select-device:b')));
       expect(c.selection, {'a', 'b'});
       await tap(find.byKey(const ValueKey('select-device:a')));

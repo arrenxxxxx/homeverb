@@ -121,18 +121,29 @@ class AccountDetails extends StatelessWidget {
   final HomeController controller;
   final void Function(String) onAction;
   final bool refreshing;
-  Widget _blocks(List<dynamic> values) =>
-      Blocks(values, onAction: onAction, fields: {}, choices: {}, values: {});
+  Widget _blocks(List<dynamic> values, {bool onPage = false}) => Blocks(
+    values,
+    onAction: onAction,
+    fields: {},
+    choices: {},
+    values: {},
+    onPage: onPage,
+  );
 
   @override
   Widget build(BuildContext context) {
     final c = controller, account = controller.account;
-    if (account == null) return _blocks(accountBlocks(c, 'P09'));
+    if (account == null) return _blocks(accountBlocks(c, 'P09'), onPage: true);
     if (c.accountDetails == null) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Copy(accountDisplayName(c, account), size: 24, bold: true),
+          Copy(
+            accountDisplayName(c, account),
+            size: 24,
+            bold: true,
+            onPage: true,
+          ),
           Padding(
             padding: const EdgeInsets.all(32),
             child: Center(

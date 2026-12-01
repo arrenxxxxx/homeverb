@@ -12,12 +12,28 @@ String outcomeLabel(dynamic status) =>
     }[status] ??
     'Unknown';
 
-/// Native receipts do not expose their original command or action. Returned
-/// data describes results, so its keys must not be used to guess an action.
-String receiptActionLabel(Json receipt) => 'Operation';
+/// Use explicit action metadata when supplied. Returned values are evidence
+/// and cannot identify the original action.
+UiMessage? receiptActionSummary(Json receipt) {
+  final capability = receipt['capability'];
+  final action = receipt['action'];
+  if (capability is! String || action is! String) return null;
+  final specific = sourceForKey('$capability.$action');
+  if (specific != null) return UiMessage(specific);
+  final capabilityLabel =
+      sourceForKey(capability) ?? sourceForKey('mobile.$capability');
+  final actionLabel = sourceForKey('mobile.$action');
+  if (capabilityLabel == null || actionLabel == null) return null;
+  return UiMessage('{capability} · {action}', {
+    'capability': UiMessage(capabilityLabel),
+    'action': UiMessage(actionLabel),
+  });
+}
 
-/// History is presented in the device's current time zone. Detailed evidence
-/// continues to use its explicit UTC representation below.
+Object receiptActionLabel(Json receipt) =>
+    receiptActionSummary(receipt) ?? 'Operation';
+
+/// Operation times use the device's current time zone.
 String receiptLocalTime(dynamic value) {
   final parsed = value is String ? DateTime.tryParse(value) : null;
   if (parsed == null) return 'Not provided';
@@ -60,7 +76,7 @@ String routeLabel(dynamic value) =>
     const {'lan': 'Local network', 'cloud': 'Provider cloud'}[value] ??
     'Not provided';
 
-List<dynamic> receiptBlocks(Json receipt, String deviceName) {
+List<dynamic> receiptBlocks(Json receipt, Object deviceName) {
   final verification = receipt['verification'] as Json?;
   final error = receipt['error'] as Json?;
   final data = receipt['data'] as Json?;
@@ -76,10 +92,14 @@ List<dynamic> receiptBlocks(Json receipt, String deviceName) {
     [
       'rows',
       [
-        ['Device', LiteralText(deviceName), null],
+        [
+          'Device',
+          deviceName is String ? LiteralText(deviceName) : deviceName,
+          null,
+        ],
         ['Action', receiptActionLabel(receipt), null],
-        ['Started', receiptTime(receipt['started_at']), null],
-        ['Recorded', receiptTime(receipt['completed_at']), null],
+        ['Started', receiptLocalTime(receipt['started_at']), null],
+        ['Recorded', receiptLocalTime(receipt['completed_at']), null],
       ],
     ],
     if (error != null) ...[

@@ -4556,4 +4556,16 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 
 	/// en-US: 'Additional option (required)'
 	String get mobileRequiredAdditionalOption => 'Additional option (required)';
+
+	/// en-US: 'Destination room'
+	String get mobileDestinationRoom => 'Destination room';
+
+	/// en-US: 'No devices can use this power action.'
+	String get mobileNoDevicesForPowerAction => 'No devices can use this power action.';
+
+	/// en-US: '{capability} \u00b7 {action}'
+	String mobileReceiptCapabilityAction({required Object capability, required Object action}) => '${capability} \u00b7 ${action}';
+
+	/// en-US: '{device} \u00b7 {action}'
+	String mobileReceiptDeviceAction({required Object device, required Object action}) => '${device} \u00b7 ${action}';
 }

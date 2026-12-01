@@ -49,6 +49,12 @@ void main() {
         LocalPreferences(File('/unused/overview.json')),
       );
       await c.initialize();
+      final cached = core.calls.where((call) => call['method'] == 'read_state');
+      expect(cached.map((call) => (call['component'], call['cached'])), [
+        ('fridge', true),
+        ('freezer', true),
+      ]);
+      core.calls.clear();
       await c.selectDevice(core.device['id']);
       expect(c.hasCompartmentOverview, true);
       expect(

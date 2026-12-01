@@ -84,7 +84,11 @@ import 'localization.dart';
           UiMessage(
             (detail(detailKey) != null
                     ? sourceForKey('$dishwasher.details.$detailKey.$value')
-                    : sourceForKey('$dishwasher.$property.$value')) ??
+                    : null) ??
+                sourceForKey('$dishwasher.$property.$value') ??
+                (property == 'program'
+                    ? sourceForKey('$dishwasher.mode.$value')
+                    : null) ??
                 'Unknown',
           ),
         );
@@ -97,7 +101,10 @@ import 'localization.dart';
             estimate.isFinite &&
             estimate >= 0)
           label(UiMessage('Estimated {value} min', {'value': estimate}))
-        else if (minutes is num && minutes.isFinite && minutes >= 0)
+        else if (minutes is num &&
+            minutes.isFinite &&
+            minutes >= 0 &&
+            !(phase == 'power_off' && minutes == 0))
           label(UiMessage('{value} min', {'value': minutes})),
       ];
       return (
@@ -114,6 +121,49 @@ import 'localization.dart';
       caption: mode == null
           ? '—'
           : UiMessage(sourceForKey('climate.mode.$mode') ?? 'Unknown'),
+    );
+  }
+  // Prefer the primary reading for common capability families, then another
+  // observed scalar from a declared capability. Power is already on some cards.
+  const preferred = [
+    'light.brightness',
+    'fan.speed',
+    'media.playback_state',
+    'media.volume',
+    'sensor.temperature',
+    'sensor.humidity',
+  ];
+  final readings = <String, Object>{};
+  for (final part in parts) {
+    final observations =
+        snapshotFor(part['id'] as String)?['observations'] as Map? ?? {};
+    final capabilities = (part['capabilities'] as List? ?? []).cast<String>();
+    for (final entry in observations.entries) {
+      final key = entry.key as String;
+      final separator = key.lastIndexOf('.');
+      if (separator < 0 || !capabilities.contains(key.substring(0, separator)))
+        continue;
+      final value = entry.value?['value'];
+      if (value is bool ||
+          (value is num && value.isFinite) ||
+          (value is String && sourceForKey('$key.$value') != null)) {
+        readings.putIfAbsent(key, () => value as Object);
+      }
+    }
+  }
+  final property = [
+    ...preferred,
+    ...readings.keys.where((key) => key != 'power.state'),
+    'power.state',
+  ].where(readings.containsKey).firstOrNull;
+  if (property != null) {
+    return (
+      value: UiMessage(
+        propertyValue(readings[property], {}, propertyId: property),
+      ),
+      caption: UiMessage(
+        sourceForKey(property) ?? controlLabel(property.split('.').last),
+      ),
     );
   }
   return (value: '—', caption: '');

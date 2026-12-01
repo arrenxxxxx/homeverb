@@ -697,6 +697,112 @@ void main() {
     },
   );
 
+  testWidgets('AC slider retains the draft until a pending write settles', (
+    tester,
+  ) async {
+    final (core, c, _) = await open(tester);
+    final fan = core.capabilities.last['actions']['set_fan_speed'] as Json;
+    fan['parameters']['properties']['wind_speed'] = {
+      'type': 'integer',
+      'minimum': 20,
+      'maximum': 100,
+      'multipleOf': 5,
+    };
+    await c.refresh();
+    await tester.pumpAndSettle();
+    final slider = find.byKey(const ValueKey('climate-slider:wind_speed'));
+    expect(tester.widget<ValueSlider>(slider).value, 40);
+    core.executionGate = Completer<void>();
+    tester.widget<ValueSlider>(slider).onChanged!(65);
+    await tester.pump();
+    tester.widget<ValueSlider>(slider).onChangeEnd!(65);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.widget<ValueSlider>(slider).value, 65);
+    expect(c.observed('vendor.midea.ac.wind_speed'), 40);
+    expect(tester.widget<ValueSlider>(slider).onChangeEnd, isNull);
+    core.executionGate!.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<ValueSlider>(slider).value, 40);
+    expect(
+      core.calls
+          .where((v) => v['method'] == 'execute')
+          .single['command']['arguments'],
+      {'wind_speed': 65},
+    );
+  });
+
+  testWidgets(
+    'Climate mode uses the observed choice and temperature editor shows schema limits',
+    (tester) async {
+      final (core, c, app) = await open(tester);
+      core.capabilities.first['properties'].addAll({
+        'mode': {'type': 'string', 'readable': true, 'writable': true},
+        'target_temperature': {
+          'type': 'number',
+          'readable': true,
+          'writable': true,
+        },
+      });
+      core.capabilities.first['actions']['set'] = setter({
+        'mode': {
+          'type': 'string',
+          'enum': ['cool', 'heat'],
+        },
+        'target_temperature': {
+          'type': 'number',
+          'minimum': 18,
+          'maximum': 28,
+          'multipleOf': 0.5,
+        },
+      });
+      core.observations['climate.mode'] = 'heat';
+      core.observations['climate.target_temperature'] = 24.0;
+      await c.refresh();
+      await app.currentState!.go('C02');
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ChoiceTile>(find.widgetWithText(ChoiceTile, 'Heat'))
+            .selected,
+        isTrue,
+      );
+      await tap(tester, find.text('Save Mode'));
+      expect(app.currentState!.id, 'C01');
+      expect(
+        core.calls
+            .where((v) => v['method'] == 'execute')
+            .single['command']['arguments'],
+        {'mode': 'heat'},
+      );
+      await app.currentState!.go('C14');
+      await tester.pumpAndSettle();
+      final field = find.byKey(const ValueKey('field:Target temperature'));
+      expect(
+        tester.widget<TextField>(field).decoration?.hintText,
+        'Target temperature',
+      );
+      expect(
+        tester.widget<TextField>(field).textInputAction,
+        TextInputAction.done,
+      );
+      expect(find.text('Minimum 18'), findsOneWidget);
+      expect(find.text('Maximum 28'), findsOneWidget);
+      expect(find.text('Step 0.5'), findsOneWidget);
+      expect(find.textContaining('{type:'), findsNothing);
+      await tester.enterText(field, '23.5');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(app.currentState!.id, 'C01');
+      expect(
+        core.calls
+            .where((v) => v['method'] == 'execute')
+            .last['command']['arguments'],
+        {'target_temperature': 23.5},
+      );
+    },
+  );
+
   testWidgets('additional functions require actual independent capabilities', (
     tester,
   ) async {

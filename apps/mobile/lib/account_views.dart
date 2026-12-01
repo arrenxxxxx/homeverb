@@ -88,6 +88,7 @@ class PlatformAccounts extends StatelessWidget {
             child: Copy(
               'Account connection is unavailable in this Mock build.',
               color: muted,
+              onPage: true,
             ),
           ),
         if (c.accounts.isEmpty && !c.isMock)
@@ -96,6 +97,7 @@ class PlatformAccounts extends StatelessWidget {
             child: Copy(
               'Add a platform to bring your appliances here.',
               color: muted,
+              onPage: true,
             ),
           ),
         for (final account in c.accounts)
@@ -999,7 +1001,7 @@ class _AccountSignInState extends State<AccountSignIn>
             style: TextButton.styleFrom(
               minimumSize: const Size(48, 48),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-              foregroundColor: readableInk(context, muted),
+              foregroundColor: pageInk(context, muted),
             ),
             onPressed: () {
               checkEpoch++;

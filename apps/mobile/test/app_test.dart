@@ -135,9 +135,24 @@ void main({bool deviceRun = false}) {
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 10)),
           );
-          if (i >= 5 && !controller.busy) break;
+          if (i >= 5 &&
+              !controller.busy &&
+              !controller.openingDevice &&
+              app.currentState!.quickPowerDevice == null) {
+            break;
+          }
         }
         expect(controller.busy, false, reason: 'Native operation must finish');
+        expect(
+          controller.openingDevice,
+          false,
+          reason: 'Device opening must finish',
+        );
+        expect(
+          app.currentState!.quickPowerDevice,
+          isNull,
+          reason: 'Card power operation must finish',
+        );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       }
@@ -320,8 +335,15 @@ void main({bool deviceRun = false}) {
         expect(controller.currentCard!['preferences']['favorite'], false);
         await route('D05');
         await tap('Select Devices');
-        await tap('Apply to Selected Devices');
-        expect((controller.error as NativeFailure).code, 'INVALID_ARGUMENT');
+        expect(
+          tester
+              .widget<ActionButton>(
+                find.widgetWithText(ActionButton, 'Apply to Selected Devices'),
+              )
+              .onPressed,
+          isNull,
+        );
+        expect(controller.error, isNull);
         await tester.tap(
           find.byKey(
             ValueKey('select-device:${controller.cards.first['device']['id']}'),
