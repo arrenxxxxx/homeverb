@@ -254,3 +254,29 @@ async fn recovery_refuses_different_login_input_and_existing_canonical_account()
     );
     assert_eq!(saved(&f), before);
 }
+
+#[tokio::test(start_paused = true)]
+async fn busy_confirmation_preserves_preview_until_the_active_read_finishes() {
+    let f = Fixture::new();
+    f.connect(None).await;
+    let account = f.store.accounts().unwrap()[0].id;
+    change_login(&f);
+    let id = prepare(&f, account).await["data"]["recovery_id"]
+        .as_u64()
+        .unwrap();
+    f.secrets.read_delay.store(true, Ordering::Relaxed);
+    let read = f.call_id(
+        "slow-read",
+        json!({"method":"inspect_account_inventory", "account_id":account}),
+    );
+    tokio::pin!(read);
+    tokio::select! {
+        result = &mut read => panic!("Expected a pending read: {result}"),
+        _ = f.secrets.read_started.notified() => (),
+    }
+    assert_eq!(confirm(&f, id).await["error"]["code"], "RESOURCE_BUSY");
+    f.secrets.read_delay.store(false, Ordering::Relaxed);
+    f.secrets.read_resume.notify_one();
+    assert!(read.await["error"].is_null());
+    assert_eq!(confirm(&f, id).await["data"]["authentication"], "succeeded");
+}

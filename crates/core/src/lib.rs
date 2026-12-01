@@ -98,16 +98,42 @@ impl ValidatedCommand {
 #[derive(Clone, Default)]
 pub struct WriteProgress(Arc<AtomicU8>);
 impl WriteProgress {
+    /// Mark an in-flight attempt as possibly sent even if the future is dropped.
+    /// Only a proven pre-send failure can clear this attempt's provisional marker.
+    pub async fn track_send<T, E>(
+        &self,
+        send: impl Future<Output = std::result::Result<T, E>>,
+        definitely_unsent: impl FnOnce(&E) -> bool,
+    ) -> std::result::Result<T, E> {
+        let provisional = self
+            .0
+            .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok();
+        if !provisional {
+            self.mark_sent();
+        }
+        let result = send.await;
+        if provisional && result.as_ref().is_err_and(definitely_unsent) {
+            // An independent transmission or acceptance marker always wins.
+            let _ = self
+                .0
+                .compare_exchange(1, 0, Ordering::SeqCst, Ordering::SeqCst);
+        } else {
+            self.mark_sent();
+        }
+        result
+    }
+
     pub fn mark_sent(&self) {
-        self.0.fetch_max(1, Ordering::SeqCst);
+        self.0.fetch_max(2, Ordering::SeqCst);
     }
     pub fn mark_accepted(&self) {
-        self.0.fetch_max(2, Ordering::SeqCst);
+        self.0.fetch_max(3, Ordering::SeqCst);
     }
     pub fn phase(&self) -> Phase {
         match self.0.load(Ordering::SeqCst) {
             0 => Phase::NotSent,
-            1 => Phase::PossiblySent,
+            1 | 2 => Phase::PossiblySent,
             _ => Phase::Accepted,
         }
     }

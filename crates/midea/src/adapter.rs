@@ -15,9 +15,10 @@ use homeverb_domain::{
 };
 use serde_json::json;
 use std::{
-    collections::{BTreeMap, HashSet},
-    sync::Arc,
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::{Arc, LazyLock, Mutex, Weak},
 };
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use uuid::Uuid;
 
 const PROVIDER: &str = "midea.meiju";
@@ -290,6 +291,7 @@ pub struct AccountInventory {
 
 /// Foreground on-demand adapter. Construction and local Core queries perform no account work.
 pub struct MeijuAdapter {
+    discovery_gate: AsyncMutex<()>,
     vault: Arc<AccountVault>,
     transport: Arc<dyn CloudTransport>,
     clock: Arc<dyn Clock>,
@@ -311,6 +313,7 @@ impl MeijuAdapter {
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
+            discovery_gate: AsyncMutex::default(),
             vault,
             transport,
             clock,
@@ -324,6 +327,28 @@ impl MeijuAdapter {
             dishwasher: false,
             dishwasher_cycle: false,
         }
+    }
+
+    async fn account_gate(id: Uuid, operation: &Operation) -> Result<OwnedMutexGuard<()>> {
+        // Independent host handles in this process can open the same saved account.
+        static GATES: LazyLock<Mutex<HashMap<Uuid, Weak<AsyncMutex<()>>>>> =
+            LazyLock::new(Mutex::default);
+        operation
+            .run(async {
+                let gate = {
+                    let mut gates = GATES.lock().expect("Account gate registry poisoned");
+                    gates.retain(|_, gate| gate.strong_count() > 0);
+                    if let Some(gate) = gates.get(&id).and_then(Weak::upgrade) {
+                        gate
+                    } else {
+                        let gate = Arc::new(AsyncMutex::new(()));
+                        gates.insert(id, Arc::downgrade(&gate));
+                        gate
+                    }
+                };
+                Ok(gate.lock_owned().await)
+            })
+            .await
     }
 
     /// Trusted host opt-in to experimental descriptors; this grants no write authority.
@@ -406,6 +431,7 @@ impl MeijuAdapter {
         operation: &Operation,
     ) -> Result<AccountInventory> {
         self.account(id, operation).await?;
+        let _gate = Self::account_gate(id, operation).await?;
         let account = MeijuAccount::open(self.vault.lease(id, operation).await?, operation).await?;
         let devices = account.inspect_inventory(operation).await?;
         Ok(AccountInventory {
@@ -542,7 +568,11 @@ impl MeijuAdapter {
                 )
             })?;
         let (account, retrieval) = {
+            let _discovery = operation
+                .run(async { Ok(self.discovery_gate.lock().await) })
+                .await?;
             let _registration = self.vault.lock_registration(operation).await?;
+            let _gate = Self::account_gate(id, operation).await?;
             let lease = self.vault.lease(id, operation).await?;
             let record = lease.record().clone();
             if recover {
@@ -574,6 +604,9 @@ impl MeijuAdapter {
         mut prefetched: Option<BoundInventory>,
         operation: &Operation,
     ) -> Result<Vec<Descriptor>> {
+        let _discovery = operation
+            .run(async { Ok(self.discovery_gate.lock().await) })
+            .await?;
         let _registration = self.vault.lock_registration(operation).await?;
         let mut output = Vec::new();
         let mut physical_ids = HashSet::new();
@@ -582,22 +615,25 @@ impl MeijuAdapter {
             if record.provider != PROVIDER || record.region != "CN" {
                 continue;
             }
+            let gate = Self::account_gate(record.id, operation).await?;
             let account =
                 MeijuAccount::open(self.vault.lease(record.id, operation).await?, operation)
                     .await?;
-            accounts.push(account);
+            accounts.push((account, gate));
         }
         // Hold every account lease through the identity check so concurrent retrieval cannot
         // change the protected map between accounts. No descriptors escape on any failure.
         if let Some(id) = target
-            && !accounts.iter().any(|account| account.record().id == id)
+            && !accounts
+                .iter()
+                .any(|(account, _)| account.record().id == id)
         {
             return Err(Error::new(
                 "ACCOUNT_NOT_FOUND",
                 "The selected Meiju account does not exist.",
             ));
         }
-        for account in &mut accounts {
+        for (account, _) in &mut accounts {
             let selected = target.is_none_or(|id| account.record().id == id);
             let bound = if selected {
                 Some(match prefetched.take() {
@@ -702,51 +738,42 @@ impl Adapter for MeijuAdapter {
                     "The cloud connection has no valid local account binding.",
                 )
             })?;
-        let mut account =
-            MeijuAccount::open(self.vault.lease(id, operation).await?, operation).await?;
-        account
-            .validate_read_model(device, family, operation)
-            .await?;
-        let session = account.cloud_session(operation).await?;
-        let reads = session.reads(self.transport.as_ref(), account.record().credential_ref);
-        let result = account
-            .read_bound_state_with_features(
-                &reads,
-                device,
-                component,
-                connection,
-                self.clock.as_ref(),
-                operation,
-                self.ac_features
-                    && self
-                        .ac_feature_devices
-                        .as_ref()
-                        .is_none_or(|ids| ids.contains(&device.id)),
-            )
-            .await;
-        if result
-            .as_ref()
-            .is_err_and(|error| error.code == "AUTH_REQUIRED")
-            && account.can_renew_login(operation).await?
-        {
-            let renewed = account
-                .renew_login(self.transport.as_ref(), operation)
-                .await?;
-            return account
+        let _gate = Self::account_gate(id, operation).await?;
+        let (mut account, payload) =
+            MeijuAccount::open_loaded(self.vault.lease(id, operation).await?, operation).await?;
+        let reference = account.record().credential_ref;
+        let include_features = self.ac_features
+            && self
+                .ac_feature_devices
+                .as_ref()
+                .is_none_or(|ids| ids.contains(&device.id));
+        let read = async |payload: &crate::account::Payload| {
+            payload.validate_read_model(device, family)?;
+            let session = payload.cloud_session()?;
+            let reads = session.reads(self.transport.as_ref(), reference);
+            payload
                 .read_bound_state_with_features(
-                    &renewed.reads(self.transport.as_ref(), account.record().credential_ref),
+                    &reads,
                     device,
                     component,
                     connection,
                     self.clock.as_ref(),
                     operation,
-                    self.ac_features
-                        && self
-                            .ac_feature_devices
-                            .as_ref()
-                            .is_none_or(|ids| ids.contains(&device.id)),
+                    include_features,
                 )
-                .await;
+                .await
+        };
+        let result = read(&payload).await;
+        if result
+            .as_ref()
+            .is_err_and(|error| error.code == "AUTH_REQUIRED")
+            && payload.can_renew_login()
+        {
+            drop(payload);
+            account
+                .renew_login(self.transport.as_ref(), operation)
+                .await?;
+            return read(&account.load(operation).await?).await;
         }
         result
     }
@@ -819,10 +846,10 @@ impl Adapter for MeijuAdapter {
                     "The cloud connection has no valid local account binding.",
                 )
             })?;
-        let account = MeijuAccount::open(self.vault.lease(id, operation).await?, operation).await?;
-        let appliance = account
-            .control_appliance(&command.device_id, connection, operation)
-            .await?;
+        let _gate = Self::account_gate(id, operation).await?;
+        let (account, payload) =
+            MeijuAccount::open_loaded(self.vault.lease(id, operation).await?, operation).await?;
+        let appliance = payload.bound_appliance(&command.device_id, connection)?;
         let family = if dishwasher {
             ApplianceFamily::Dishwasher
         } else {
@@ -833,7 +860,7 @@ impl Adapter for MeijuAdapter {
         {
             return Err(crate::control::unsupported());
         }
-        let session = account.cloud_session(operation).await?;
+        let session = payload.cloud_session()?;
         let control = match control {
             Some(control) => control,
             None if ac_feature => {

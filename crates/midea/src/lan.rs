@@ -120,8 +120,8 @@ pub fn decode_discovery(datagram: &[u8], source: Ipv4Addr) -> Result<DiscoveryCa
     }
     let cipher = Aes128::new((&KEY).into());
     let mut body = Zeroizing::new(packet[40..end].to_vec());
-    for block in body.chunks_exact_mut(16) {
-        cipher.decrypt_block(block.try_into().unwrap());
+    for block in body.as_chunks_mut::<16>().0 {
+        cipher.decrypt_block(block.into());
     }
     let padding = usize::from(*body.last().unwrap());
     if !(1..=16).contains(&padding)

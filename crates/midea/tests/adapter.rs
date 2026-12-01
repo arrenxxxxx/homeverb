@@ -60,6 +60,7 @@ fn appliances() -> Vec<Value> {
 
 #[derive(Default)]
 struct Secrets {
+    gets: AtomicUsize,
     values: Mutex<HashMap<String, Vec<u8>>>,
     unavailable: AtomicBool,
 }
@@ -72,6 +73,7 @@ impl SecretStore for Secrets {
     ) -> Result<Option<SecretBytes>> {
         operation
             .run(async {
+                self.gets.fetch_add(1, Ordering::Relaxed);
                 if self.unavailable.load(Ordering::Relaxed) {
                     return Err(Error::new(
                         "SECRET_STORE_UNAVAILABLE",
@@ -118,6 +120,8 @@ struct Wire {
     calls: AtomicUsize,
     partial: AtomicBool,
     delay: AtomicBool,
+    resume: tokio::sync::Notify,
+    supplemental_unreachable: AtomicBool,
     started: tokio::sync::Notify,
     control_reply: Mutex<Option<Vec<u8>>>,
     controls: Mutex<Vec<Value>>,
@@ -151,6 +155,7 @@ impl CloudTransport for Wire {
             .unwrap()
             .push(serde_json::from_slice(request.body()).unwrap());
         self.control_started.notify_one();
+        tokio::task::yield_now().await;
         if fault == 5 {
             return Err(Error::new("AUTH_REQUIRED", "PRIVATE-TRANSPORT-DETAIL"));
         }
@@ -176,7 +181,7 @@ impl CloudTransport for Wire {
         self.calls.fetch_add(1, Ordering::Relaxed);
         self.started.notify_one();
         if self.delay.load(Ordering::Relaxed) {
-            std::future::pending::<()>().await;
+            self.resume.notified().await;
         }
         let token = std::str::from_utf8(request.token().unwrap()).unwrap();
         let data = match request.endpoint() {
@@ -192,6 +197,13 @@ impl CloudTransport for Wire {
                 let query = &body["command"]["query"];
                 self.queries.lock().unwrap().push(query.clone());
                 let query_type = query["query_type"].as_str().unwrap_or("default");
+                if query_type != "default" && self.supplemental_unreachable.load(Ordering::Relaxed)
+                {
+                    return Err(Error::new(
+                        "MIDEA_REQUEST_FAILED",
+                        "Synthetic transport failure.",
+                    ));
+                }
                 if self.query_fault.lock().unwrap().as_deref() == Some(query_type) {
                     return Ok(bytes(json!({"code":999})));
                 }
@@ -1103,3 +1115,88 @@ mod dishwasher_cycle;
 
 #[path = "adapter/auto_login.rs"]
 mod auto_login;
+
+#[tokio::test(start_paused = true)]
+async fn same_account_reads_queue_with_one_protected_load_per_read() {
+    let f = Fixture::new(vec![appliances()[4].clone()]).await;
+    let device = f.discover().await.remove(0);
+    let before = f.secrets.gets.load(Ordering::Relaxed);
+    f.wire.delay.store(true, Ordering::Relaxed);
+    let first = f.read(&device, "fridge", false);
+    tokio::pin!(first);
+    tokio::select! {
+        biased;
+        result = &mut first => panic!("Expected pending first read: {result:?}"),
+        _ = f.wire.started.notified() => (),
+    }
+    let second = f.read(&device, "freezer", false);
+    tokio::pin!(second);
+    tokio::select! {
+        biased;
+        result = &mut second => panic!("Expected queued second read: {result:?}"),
+        _ = tokio::task::yield_now() => (),
+    }
+    assert_eq!(f.secrets.gets.load(Ordering::Relaxed), before + 1);
+    let cancelled = operation();
+    let waiting = f
+        .core
+        .read(&device.id, "freezer", Route::Cloud, false, &cancelled);
+    tokio::pin!(waiting);
+    tokio::select! {
+        biased;
+        result = &mut waiting => panic!("Expected cancellable queued read: {result:?}"),
+        _ = tokio::task::yield_now() => (),
+    }
+    cancelled.cancellation.cancel();
+    assert_eq!(waiting.await.unwrap_err().code, "CANCELLED");
+    let short = Operation::new(5, CancellationToken::new()).unwrap();
+    let other_core = f.control_core(&device, false);
+    assert_eq!(
+        other_core
+            .read(&device.id, "freezer", Route::Cloud, false, &short)
+            .await
+            .unwrap_err()
+            .code,
+        "DEADLINE_EXCEEDED"
+    );
+    f.wire.delay.store(false, Ordering::Relaxed);
+    f.wire.resume.notify_one();
+    first.await.unwrap();
+    second.await.unwrap();
+    assert_eq!(f.secrets.gets.load(Ordering::Relaxed), before + 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn same_account_batch_serializes_controls_and_loads_each_credential_once() {
+    let f = Fixture::new(appliances()[..4].to_vec()).await;
+    let devices = f.discover().await;
+    let grants = devices.iter().map(|d| Grant {
+        device_id:d.id.clone(), component_id:"main".into(), capability:"power".into(), action:"set".into(),
+        transports:vec![homeverb_domain::Transport::Cloud], argument_schema:json!({"type":"object","properties":{"state":{"const":false}},"required":["state"],"additionalProperties":false})
+    }).collect();
+    let adapter = MeijuAdapter::new(f.vault.clone(), f.wire.clone(), Arc::new(SystemClock))
+        .with_ac_power_control();
+    let core = Core::new(
+        f.store.clone(),
+        vec![Arc::new(adapter)],
+        Arc::new(SystemClock),
+        Policy { grants },
+    );
+    core.discover(&operation()).await.unwrap();
+    let commands = devices.iter().map(|d| power_command(d, false)).collect();
+    let before = f.secrets.gets.load(Ordering::Relaxed);
+    let result = core
+        .execute_batch(
+            homeverb_domain::BatchCommand {
+                schema_version: "1.0".into(),
+                commands,
+            },
+            &operation(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.status, homeverb_domain::Status::Accepted);
+    assert_eq!(result.items.len(), 4);
+    assert_eq!(f.secrets.gets.load(Ordering::Relaxed), before + 4);
+    assert_eq!(f.wire.controls.lock().unwrap().len(), 4);
+}

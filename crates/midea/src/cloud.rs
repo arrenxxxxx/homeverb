@@ -124,6 +124,15 @@ fn control_unsupported() -> Error {
 #[derive(Default)]
 pub struct MeijuHttps;
 
+impl MeijuHttps {
+    fn client(&self) -> Result<Client> {
+        // The shared client holds no account headers, cookies or idle sockets.
+        static CLIENT: std::sync::LazyLock<Result<Client>> =
+            std::sync::LazyLock::new(|| client_builder().build().map_err(|_| failed()));
+        CLIENT.clone()
+    }
+}
+
 fn failed() -> Error {
     Error::new(
         "MIDEA_REQUEST_FAILED",
@@ -138,7 +147,10 @@ fn client_builder() -> reqwest::ClientBuilder {
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .http1_only()
+        // Share TLS configuration, but release sockets when foreground work finishes.
         .pool_max_idle_per_host(0)
+        // The connector timeout must fire before the response-header timer.
+        .read_timeout(Duration::from_secs(12))
         .connect_timeout(Duration::from_secs(10))
 }
 
@@ -194,12 +206,12 @@ async fn transmit(
                 .build()
                 .map_err(|_| failed())?;
             operation.run(async { Ok(()) }).await?;
-            // All synchronous preflight precedes this marker; connection errors after it
-            // do not establish that no bytes reached the vendor.
-            if let Some(progress) = progress {
-                progress.mark_sent();
+            let send = client.execute(outgoing);
+            let mut response = match progress {
+                Some(progress) => progress.track_send(send, reqwest::Error::is_connect).await,
+                None => send.await,
             }
-            let mut response = client.execute(outgoing).await.map_err(|_| failed())?;
+            .map_err(|_| failed())?;
             match response.status() {
                 StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
                     return Err(Error::new(
@@ -233,7 +245,7 @@ impl CloudTransport for MeijuHttps {
     async fn send(&self, request: &SignedRequest, operation: &Operation) -> Result<SecretBytes> {
         operation
             .run(async {
-                let client = client_builder().build().map_err(|_| failed())?;
+                let client = self.client()?;
                 let url = format!("{ORIGIN}{}", request.endpoint.path());
                 let response = send_once(client, &url, request, operation).await?;
                 read_probe::run(request, operation).await;
@@ -253,7 +265,7 @@ impl CloudTransport for MeijuHttps {
         }
         operation
             .run(async {
-                let client = client_builder().build().map_err(|_| failed())?;
+                let client = self.client()?;
                 let url = format!("{ORIGIN}{}", request.endpoint.path());
                 transmit(client, &url, request, Some(progress), operation).await
             })
@@ -470,6 +482,47 @@ mod tests {
                 .code,
             "CAPABILITY_UNSUPPORTED"
         );
+    }
+
+    #[tokio::test]
+    async fn refused_connect_leaves_control_unsent() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("https://{}/control", listener.local_addr().unwrap());
+        drop(listener);
+        let progress = WriteProgress::default();
+        let client = client_builder().build().unwrap();
+        let error = transmit(
+            client,
+            &url,
+            &control_request(),
+            Some(&progress),
+            &operation(2000),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, "MIDEA_REQUEST_FAILED");
+        assert_eq!(progress.phase(), homeverb_domain::Phase::NotSent);
+    }
+
+    #[tokio::test]
+    async fn stalled_body_times_out_before_the_operation_budget() {
+        let server = Server::start(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n".to_vec(),
+            true,
+        )
+        .await;
+        let op = operation(60_000);
+        let request = request();
+        let work = send_once(server.client.clone(), &server.url, &request, &op);
+        let advance = async {
+            while server.requests.lock().unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            tokio::time::pause();
+        };
+        let (result, _) = tokio::join!(work, advance);
+        assert_eq!(result.unwrap_err().code, "MIDEA_REQUEST_FAILED");
+        op.run(async { Ok(()) }).await.unwrap();
     }
 
     #[tokio::test]

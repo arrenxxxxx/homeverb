@@ -42,7 +42,9 @@ async fn protected_login_survives_restart_and_recovers_only_the_same_account() {
     });
     let mut account = f.reopen(record.id).await.unwrap();
     let cloud = expired_then_login("PRIVATE-LOGIN-ID");
+    let puts = f.puts();
     let result = account.retrieve(&cloud, &operation()).await.unwrap();
+    assert_eq!(f.puts(), puts + 2);
     assert!(result.inventory.is_complete());
     assert_eq!(result.bindings, bindings);
     assert_eq!(account.record().id, record.id);

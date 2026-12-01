@@ -136,10 +136,7 @@ pub(crate) async fn execute(
                             "DEADLINE_EXCEEDED",
                             "The cloud control budget expired before transmission.",
                         ),
-                        _ => Error::new(
-                            "MIDEA_REQUEST_FAILED",
-                            "The cloud control could not be prepared.",
-                        ),
+                        _ => Error::new("MIDEA_REQUEST_FAILED", "The cloud control was not sent."),
                     };
                     (Phase::NotSent, Some(safe))
                 }

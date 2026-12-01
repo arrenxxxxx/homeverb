@@ -159,7 +159,11 @@ async fn scan(
 ) -> Result<DiscoveryReport> {
     operation
         .run(async {
-            let end = Instant::now() + WINDOW;
+            let now = Instant::now();
+            let remaining = operation.deadline.saturating_duration_since(now);
+            // Leave time for the caller to reconcile candidates under the same deadline.
+            let reserve = Duration::from_millis(100).min(remaining / 10);
+            let end = now + WINDOW.min(remaining - reserve);
             let setup = Operation {
                 cancellation: operation.cancellation.clone(),
                 deadline: operation.deadline.min(end),

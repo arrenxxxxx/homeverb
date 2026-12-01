@@ -135,6 +135,11 @@ A later observation after `unknown` may prove that the target is now satisfied w
 | unknown | Execution may have occurred; confirmation is missing | Permission to replay on another route |
 | partial | Batch or non-atomic sub-operations had different outcomes | Global rollback or complete success |
 
+Meiju HTTPS control marks transmission as possible while the request is in flight.
+With redirects and retries disabled, a connector failure proving that no HTTP
+bytes were sent yields a failed `not_sent` attempt. A dropped in-flight request,
+lost reply or server error retains `possibly_sent` and an unknown outcome.
+
 ## Retry matrix
 
 | Situation | Automatic retry |

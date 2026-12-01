@@ -28,7 +28,21 @@ mod android;
 
 struct Host {
     session: Session,
-    runtime: tokio::runtime::Runtime,
+    runtime: Option<tokio::runtime::Runtime>,
+}
+impl Host {
+    fn runtime(&self) -> &tokio::runtime::Runtime {
+        self.runtime.as_ref().expect("The host owns its runtime.")
+    }
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        // System DNS calls on blocking threads can outlive a cancelled operation.
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
+        }
+    }
 }
 static HOSTS: OnceLock<Mutex<HashMap<u64, Arc<Host>>>> = OnceLock::new();
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -183,7 +197,13 @@ pub unsafe extern "C" fn homeverb_open(config: *const c_char) -> *mut c_char {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         match hosts().lock() {
             Ok(mut hosts) => {
-                hosts.insert(id, Arc::new(Host { session, runtime }));
+                hosts.insert(
+                    id,
+                    Arc::new(Host {
+                        session,
+                        runtime: Some(runtime),
+                    }),
+                );
             }
             Err(_) => return error("INTERNAL_ERROR", "The host registry is unavailable."),
         }
@@ -239,7 +259,7 @@ pub unsafe extern "C" fn homeverb_connect_account(
         let Some(request) = (unsafe { input_json::<ConnectRequest>(metadata) }) else {
             return error("INVALID_ARGUMENT", "Invalid account connection metadata.");
         };
-        host.runtime
+        host.runtime()
             .block_on(host.session.connect_account(request, login, password))
     })
 }
@@ -277,7 +297,7 @@ pub unsafe extern "C" fn homeverb_prepare_identity_recovery(
         let Some(request) = (unsafe { input_json::<ConnectRequest>(metadata) }) else {
             return error("INVALID_ARGUMENT", "Invalid account connection metadata.");
         };
-        host.runtime.block_on(
+        host.runtime().block_on(
             host.session
                 .prepare_native_identity_recovery(request, login, password),
         )
@@ -301,7 +321,7 @@ pub unsafe extern "C" fn homeverb_confirm_identity_recovery(
         else {
             return error("INVALID_ARGUMENT", "Invalid identity recovery metadata.");
         };
-        host.runtime
+        host.runtime()
             .block_on(host.session.confirm_native_identity_recovery(request))
     })
 }
@@ -327,7 +347,7 @@ pub unsafe extern "C" fn homeverb_prepare_approval(
         let Some(request) = (unsafe { input_json::<PrepareApprovalRequest>(request) }) else {
             return error("INVALID_ARGUMENT", "Invalid approval preparation metadata.");
         };
-        host.runtime
+        host.runtime()
             .block_on(host.session.prepare_native_approval(request))
     })
 }
@@ -348,7 +368,7 @@ pub unsafe extern "C" fn homeverb_execute_approved(
         let Some(request) = (unsafe { input_json::<ExecuteApprovalRequest>(request) }) else {
             return error("INVALID_ARGUMENT", "Invalid approval execution metadata.");
         };
-        host.runtime
+        host.runtime()
             .block_on(host.session.execute_native_approved(request))
     })
 }
@@ -378,11 +398,11 @@ pub unsafe extern "C" fn homeverb_prepare_lan_scan(
         let Some(request) = (unsafe { input_json::<PrepareLanScanRequest>(request) }) else {
             return error("INVALID_ARGUMENT", "Invalid scan preparation metadata.");
         };
-        host.runtime.block_on(host.session.prepare_native_lan_scan(
-            request,
-            local_address,
-            prefix_length,
-        ))
+        host.runtime()
+            .block_on(
+                host.session
+                    .prepare_native_lan_scan(request, local_address, prefix_length),
+            )
     })
 }
 
@@ -402,7 +422,7 @@ pub unsafe extern "C" fn homeverb_confirm_lan_scan(
         let Some(request) = (unsafe { input_json::<ConfirmLanScanRequest>(request) }) else {
             return error("INVALID_ARGUMENT", "Invalid scan confirmation metadata.");
         };
-        host.runtime
+        host.runtime()
             .block_on(host.session.confirm_native_lan_scan(request))
     })
 }
@@ -432,7 +452,7 @@ pub unsafe extern "C" fn homeverb_prepare_connection_link(
                 "Invalid connection-link preparation metadata.",
             );
         };
-        host.runtime
+        host.runtime()
             .block_on(host.session.prepare_native_connection_link(request))
     })
 }
@@ -456,7 +476,7 @@ pub unsafe extern "C" fn homeverb_confirm_connection_link(
                 "Invalid connection-link confirmation metadata.",
             );
         };
-        host.runtime
+        host.runtime()
             .block_on(host.session.confirm_native_connection_link(request))
     })
 }
@@ -479,7 +499,7 @@ pub unsafe extern "C" fn homeverb_call(handle: u64, request: *const c_char) -> *
         let Some(request) = (unsafe { input_json::<HostRequest>(request) }) else {
             return error("INVALID_ARGUMENT", "Invalid host request.");
         };
-        host.runtime.block_on(host.session.call(request))
+        host.runtime().block_on(host.session.call(request))
     })
 }
 
@@ -505,9 +525,11 @@ pub extern "C" fn homeverb_set_foreground(handle: u64, foreground: bool) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn homeverb_close(handle: u64) {
-    if let Ok(mut hosts) = hosts().lock()
-        && let Some(host) = hosts.remove(&handle)
-    {
+    let removed = hosts()
+        .lock()
+        .ok()
+        .and_then(|mut hosts| hosts.remove(&handle));
+    if let Some(host) = removed {
         host.session.close();
     }
 }
@@ -518,5 +540,90 @@ pub extern "C" fn homeverb_close(handle: u64) {
 pub unsafe extern "C" fn homeverb_string_free(value: *mut c_char) {
     if !value.is_null() {
         drop(unsafe { CString::from_raw(value) });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        future::Future,
+        sync::{atomic::AtomicBool, mpsc},
+        task::{Context, Wake, Waker},
+        time::Duration,
+    };
+
+    #[derive(Default)]
+    struct CheckRegistry(AtomicBool);
+
+    impl Wake for CheckRegistry {
+        fn wake(self: Arc<Self>) {
+            self.0.store(hosts().try_lock().is_ok(), Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn close_unlocks_registry_before_waking_calls_and_bounds_final_runtime_drop() {
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("homeverb-ffi-close-{}-{id}", std::process::id()));
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let core = homeverb_host::open_mock(&dir, Scenario::SlowBeforeSend, true).unwrap();
+        let session = Session::new(core);
+        let request = |name: &str, request| {
+            serde_json::from_value::<HostRequest>(json!({
+                "schema_version":"1.0", "operation_id":name, "timeout_ms":60000, "request":request
+            }))
+            .unwrap()
+        };
+        let discovery =
+            runtime.block_on(session.call(request("discover", json!({"method":"discover"}))));
+        assert!(discovery["error"].is_null(), "{discovery}");
+        let active = Arc::new(Host {
+            session,
+            runtime: Some(runtime),
+        });
+        hosts().lock().unwrap().insert(id, active.clone());
+
+        let wake = Arc::new(CheckRegistry::default());
+        let waker = Waker::from(wake.clone());
+        let mut work = Box::pin(active.session.call(request("write", json!({
+            "method":"execute","command":{
+                "schema_version":"1.0","request_id":"slow-write","device_id":homeverb_mock::DEVICE_ID,
+                "component_id":"main","capability":"power","action":"set","arguments":{"state":true},
+                "connection":"cloud","timeout_ms":60000,"wait_for":"accepted"
+            }
+        }))));
+        {
+            let _entered = active.runtime().enter();
+            assert!(
+                work.as_mut()
+                    .poll(&mut Context::from_waker(&waker))
+                    .is_pending()
+            );
+        }
+        let (release, blocked) = mpsc::channel::<()>();
+        let (started, running) = mpsc::channel();
+        active.runtime().spawn_blocking(move || {
+            started.send(()).unwrap();
+            let _ = blocked.recv();
+        });
+        running.recv().unwrap();
+        homeverb_close(id);
+        assert!(wake.0.load(Ordering::SeqCst));
+        assert!(host(id).is_none());
+        drop(work);
+
+        // The last in-flight caller can own the final Arc after close returns.
+        let (done, closed) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            drop(active);
+            done.send(()).unwrap();
+        });
+        let result = closed.recv_timeout(Duration::from_secs(2));
+        drop(release);
+        thread.join().unwrap();
+        result.unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

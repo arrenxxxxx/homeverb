@@ -83,6 +83,7 @@ impl MeijuAdapter {
             .and_then(|id| Uuid::parse_str(id).ok())
             .ok_or_else(crate::account::identity_conflict)?;
         self.account(id, operation).await?;
+        let _gate = Self::account_gate(id, operation).await?;
         let account = MeijuAccount::open(self.vault.lease(id, operation).await?, operation).await?;
         let appliance = account
             .bound_appliance(&device.id, connection, operation)

@@ -29,13 +29,15 @@ impl MeijuAdapter {
         &self,
         connection: &Connection,
         operation: &Operation,
-    ) -> Result<MeijuAccount> {
+    ) -> Result<(OwnedMutexGuard<()>, MeijuAccount)> {
         let id = connection
             .account_id
             .as_deref()
             .and_then(|id| Uuid::parse_str(id).ok())
             .ok_or_else(crate::account::identity_conflict)?;
-        MeijuAccount::open(self.vault.lease(id, operation).await?, operation).await
+        let gate = Self::account_gate(id, operation).await?;
+        let account = MeijuAccount::open(self.vault.lease(id, operation).await?, operation).await?;
+        Ok((gate, account))
     }
 
     /// Protected local preflight only. This is neither network consent nor discovery.
@@ -45,7 +47,7 @@ impl MeijuAdapter {
         connection: &Connection,
         operation: &Operation,
     ) -> Result<()> {
-        let account = self.lan_account(connection, operation).await?;
+        let (_gate, account) = self.lan_account(connection, operation).await?;
         account
             .validate_lan_scan(device, connection, operation)
             .await?;
@@ -61,7 +63,7 @@ impl MeijuAdapter {
         network: &DiscoveryNetwork,
         operation: &Operation,
     ) -> Result<LanScanOutcome> {
-        let account = self.lan_account(connection, operation).await?;
+        let (_gate, account) = self.lan_account(connection, operation).await?;
         let selected = account
             .validate_lan_scan(device, connection, operation)
             .await?;

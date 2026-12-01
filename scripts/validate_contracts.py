@@ -39,6 +39,7 @@ def main() -> int:
         ("command-result", "command-result.accepted"),
         ("command-result", "command-result.meiju-accepted"),
         ("command-result", "command-result.meiju-unknown"),
+        ("command-result", "command-result.meiju-connect-failed"),
         ("command-result", "command-result.meiju-not-listed"),
         ("command-result", "command-result.unknown"),
         ("command-result", "command-result.partial"),
@@ -205,7 +206,7 @@ def main() -> int:
     bad = load("examples/command.meiju-fan.json")
     bad["listed"] = True
     negative.append(("command forges protected inventory membership", validators["command"], bad))
-    for status in ("accepted", "unknown"):
+    for status in ("accepted", "unknown", "connect-failed"):
         bad = load(f"examples/command-result.meiju-{status}.json")
         bad["status"] = "verified"
         negative.append((f"cloud {status} promoted without evidence", validators["command-result"], bad))

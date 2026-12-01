@@ -112,24 +112,14 @@ impl Session {
     ) -> Value {
         Stage::ConfirmReceived.emit();
         let result = async {
-            let preview = self
-                .state
-                .lock()
-                .map_err(|_| invalid())?
-                .identity_recoveries
-                .remove(&input.recovery_id)
-                .ok_or_else(|| {
-                    Stage::PreviewUnavailable.emit();
-                    invalid()
+            let (operation, _registration) = self
+                .register(&input.schema_version, input.operation_id, input.timeout_ms)
+                .inspect_err(|error| {
+                    if error.code != "RESOURCE_BUSY" {
+                        self.discard_native_identity_recovery(input.recovery_id);
+                    }
                 })?;
-            Stage::PreviewTaken.emit();
-            let (operation, _registration) =
-                self.register(&input.schema_version, input.operation_id, input.timeout_ms)?;
-            let adapter = self
-                .accounts
-                .as_ref()
-                .ok_or_else(crate::accounts::unsupported)?;
-            {
+            let preview = {
                 let mut state = self.state.lock().map_err(|_| invalid())?;
                 if state.operations.len() != 1 {
                     return Err(Error::new(
@@ -141,6 +131,14 @@ impl Session {
                     Stage::HostUnavailable.emit();
                     return Err(invalid());
                 }
+                let preview = state
+                    .identity_recoveries
+                    .remove(&input.recovery_id)
+                    .ok_or_else(|| {
+                        Stage::PreviewUnavailable.emit();
+                        invalid()
+                    })?;
+                Stage::PreviewTaken.emit();
                 if preview.is_expired() {
                     Stage::PreviewExpired.emit();
                     return Err(invalid());
@@ -151,9 +149,14 @@ impl Session {
                 state.lan_scans.clear();
                 state.connection_links.clear();
                 state.identity_recoveries.clear();
-            }
+                preview
+            };
             Stage::HostSealed.emit();
             self.core.invalidate_user_approvals();
+            let adapter = self
+                .accounts
+                .as_ref()
+                .ok_or_else(crate::accounts::unsupported)?;
             let result = adapter.confirm_identity_recovery(preview, &operation).await;
             let result = match result {
                 Ok(report) => {

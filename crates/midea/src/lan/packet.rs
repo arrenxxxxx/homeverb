@@ -83,8 +83,8 @@ pub fn encode_lan_packet(
     packet[40..40 + plain.len()].copy_from_slice(plain);
     packet[40 + plain.len()..size - 16].fill(padding as u8);
     let cipher = Aes128::new((&KEY).into());
-    for block in packet[40..size - 16].chunks_exact_mut(16) {
-        cipher.encrypt_block(block.try_into().unwrap());
+    for block in packet[40..size - 16].as_chunks_mut::<16>().0 {
+        cipher.encrypt_block(block.into());
     }
     let mut checksum = Md5::new();
     checksum.update(&packet[..size - 16]);
@@ -117,8 +117,8 @@ pub fn decode_lan_packet(target: &CloudId, packet: &[u8]) -> Result<SecretBytes>
     }
     let cipher = Aes128::new((&KEY).into());
     let mut message = Zeroizing::new(packet[40..end].to_vec());
-    for block in message.chunks_exact_mut(16) {
-        cipher.decrypt_block(block.try_into().unwrap());
+    for block in message.as_chunks_mut::<16>().0 {
+        cipher.decrypt_block(block.into());
     }
     let padding = usize::from(*message.last().unwrap());
     if !(1..=16).contains(&padding)

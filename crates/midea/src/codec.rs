@@ -63,8 +63,8 @@ pub(crate) fn session_key(encoded: &str) -> Result<SecretBytes> {
         bytes.push(u8::from_str_radix(&encoded[index..index + 2], 16).map_err(|_| invalid())?);
     }
     let cipher = Aes128::new(material::SESSION_KEY.into());
-    for block in bytes.chunks_exact_mut(16) {
-        cipher.decrypt_block(block.try_into().map_err(|_| invalid())?);
+    for block in bytes.as_chunks_mut::<16>().0 {
+        cipher.decrypt_block(block.into());
     }
     let padding = *bytes.last().ok_or_else(invalid)? as usize;
     if !(1..=16).contains(&padding)

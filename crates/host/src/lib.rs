@@ -46,8 +46,11 @@ pub struct MeijuControlGrants<'a> {
 
 /// Compose a native account vault without reading credentials or starting authentication.
 pub fn open_accounts(directory: &Path) -> Result<homeverb_core::AccountVault> {
+    account_vault(Arc::new(SqliteStore::open(directory)?))
+}
+
+fn account_vault(store: Arc<SqliteStore>) -> Result<homeverb_core::AccountVault> {
     use homeverb_core::AccountStore;
-    let store = Arc::new(SqliteStore::open(directory)?);
     let secrets = Arc::new(homeverb_secrets::SystemSecretStore::new(
         store.profile_namespace()?,
     )?);
@@ -161,7 +164,7 @@ fn meiju_parts(
         .grants
         .extend(meiju_dishwasher_cycle_policy(grants.dishwasher_cycle)?.grants);
     let store = Arc::new(SqliteStore::open(directory)?);
-    let vault = Arc::new(open_accounts(directory)?);
+    let vault = Arc::new(account_vault(store.clone())?);
     let clock = Arc::new(SystemClock);
     let mut adapter = homeverb_midea::MeijuAdapter::new(
         vault,

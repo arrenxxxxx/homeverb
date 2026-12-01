@@ -224,9 +224,9 @@ tag and `HomeVerbAuthTrace`, and omit both opt-ins in a normal rebuild.
 `MeijuHttps` admits only `https://mp-prod.smartmidea.net` and the five reviewed login,
 home, appliance and state endpoints. It exposes no configurable URL, proxy, region
 reroute, certificate bypass, control endpoint or executable download. TLS uses
-WebPKI roots; redirects and retries are disabled. Each call owns its client with no
-idle pool, checks a 1 MiB response limit while streaming, and shares cancellation
-and the total deadline. DNS/OS resolution and transient HTTP/TLS buffer copies
+WebPKI roots; redirects and retries are disabled. The transport shares its HTTPS client with idle socket pooling disabled. Each call
+enforces a twelve-second read timeout and a 1 MiB streaming limit within the
+original cancellation scope and total deadline. DNS/OS resolution and transient HTTP/TLS buffer copies
 remain library/platform responsibilities; no guarantee of complete memory erasure
 or preemptible system resolution is made. Provider errors and bodies never enter
 public diagnostics.

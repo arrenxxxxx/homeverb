@@ -260,3 +260,15 @@ async fn collection_has_a_fixed_window_and_honors_an_expired_parent_budget() {
         assert_closed(source).await;
     }
 }
+
+#[tokio::test]
+async fn short_parent_budget_returns_received_candidates_before_reconciliation() {
+    let mut op = operation();
+    op.deadline = Instant::now() + WINDOW;
+    let (task, peers, source) = start(op.clone()).await;
+    peers[0].send_to(&packet("v2-ac"), source).await.unwrap();
+    let report = task.await.unwrap().unwrap();
+    assert_eq!(report.candidates.len(), 1);
+    op.run(async { Ok(()) }).await.unwrap();
+    assert_closed(source).await;
+}

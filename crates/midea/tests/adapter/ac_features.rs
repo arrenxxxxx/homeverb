@@ -510,3 +510,26 @@ async fn missing_client_buzzer_preference_does_not_block_supported_feature_or_in
     assert_eq!(result.attempts[0].phase, Phase::NotSent);
     assert_eq!(f.wire.controls.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn unreachable_supplement_stops_after_one_attempt_and_preserves_primary_state() {
+    let (f, device) = fixture().await;
+    let c = granted_core(&f, &device, true);
+    c.discover(&operation()).await.unwrap();
+    f.wire
+        .supplemental_unreachable
+        .store(true, Ordering::Relaxed);
+    let calls = f.calls();
+    let snapshot = c
+        .read(&device.id, "main", Route::Cloud, false, &operation())
+        .await
+        .unwrap();
+    assert_eq!(f.calls(), calls + 2);
+    assert_eq!(snapshot.observations["power.state"].value, true);
+    assert!(
+        snapshot
+            .warnings
+            .iter()
+            .any(|w| w == "An optional AC state query is unavailable.")
+    );
+}

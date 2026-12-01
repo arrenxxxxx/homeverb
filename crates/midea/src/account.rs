@@ -74,7 +74,7 @@ impl StoredBinding {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Payload {
+pub(crate) struct Payload {
     version: u8,
     account_id: Uuid,
     credential_ref: CredentialRef,
@@ -193,7 +193,13 @@ impl Payload {
         Ok(payload)
     }
 
-    fn cloud_session(&self) -> Result<MeijuSession> {
+    pub(crate) fn cloud_session(&self) -> Result<MeijuSession> {
+        if self.region != "CN" {
+            return Err(Error::new(
+                "AUTH_FLOW_UNSUPPORTED",
+                "Only mainland Meiju is admitted.",
+            ));
+        }
         let session = MeijuSession::restore(&SecretBytes::new(self.session.clone()))?;
         if session.subject().expose() != self.subject {
             return Err(unconfirmed());
@@ -250,15 +256,16 @@ impl Payload {
     }
 }
 
-impl MeijuAccount {
-    pub(crate) async fn can_renew_login(&self, operation: &Operation) -> Result<bool> {
-        let payload = self.load(operation).await?;
+impl Payload {
+    pub(crate) fn can_renew_login(&self) -> bool {
         let now = chrono::Utc::now().timestamp_millis();
-        Ok(payload.saved_login.as_ref().is_some_and(|saved| {
+        self.saved_login.as_ref().is_some_and(|saved| {
             !saved.blocked && now.saturating_sub(saved.last_attempt_ms) >= 300_000
-        }))
+        })
     }
+}
 
+impl MeijuAccount {
     /// One leased recovery attempt for a definitely rejected read. Never call
     /// from a command-send path or after an uncertain physical operation.
     pub(crate) async fn renew_login(
@@ -266,6 +273,7 @@ impl MeijuAccount {
         transport: &dyn CloudTransport,
         operation: &Operation,
     ) -> Result<MeijuSession> {
+        // Reread before mutating protected bytes after a potentially slow rejected read.
         let mut payload = self.load(operation).await?;
         let now = chrono::Utc::now().timestamp_millis();
         let saved = payload.saved_login.as_mut().ok_or_else(|| {
@@ -290,13 +298,6 @@ impl MeijuAccount {
         // The normal identity and unchanged-byte guards also apply to recovery.
         self.reauthorize(&original, &session, None, operation)
             .await?;
-        let mut current = self.load(operation).await?;
-        current
-            .saved_login
-            .as_mut()
-            .ok_or_else(unconfirmed)?
-            .blocked = false;
-        self.save(&current, operation).await?;
         Ok(session)
     }
 
@@ -380,7 +381,8 @@ impl MeijuAccount {
         transport: &dyn CloudTransport,
         operation: &Operation,
     ) -> Result<BoundInventory> {
-        let session = self.cloud_session(operation).await?;
+        let payload = self.load(operation).await?;
+        let session = payload.cloud_session()?;
         let reference = self.record().credential_ref;
         let result =
             retrieve_inventory(&session.reads(transport, reference), reference, operation).await;
@@ -391,7 +393,7 @@ impl MeijuAccount {
                 .iter()
                 .any(|f| f.error.code == "AUTH_REQUIRED"),
         };
-        let inventory = if auth_required && self.can_renew_login(operation).await? {
+        let inventory = if auth_required && payload.can_renew_login() {
             let renewed = self.renew_login(transport, operation).await?;
             retrieve_inventory(&renewed.reads(transport, reference), reference, operation).await?
         } else {
@@ -459,9 +461,18 @@ impl MeijuAccount {
 
     /// Local validation only; successful opening does not establish provider authorization.
     pub async fn open(lease: AccountLease, operation: &Operation) -> Result<Self> {
+        Self::open_loaded(lease, operation)
+            .await
+            .map(|(account, _)| account)
+    }
+
+    pub(crate) async fn open_loaded(
+        lease: AccountLease,
+        operation: &Operation,
+    ) -> Result<(Self, Payload)> {
         let account = Self { lease };
-        account.load(operation).await?;
-        Ok(account)
+        let payload = account.load(operation).await?;
+        Ok((account, payload))
     }
 
     pub fn record(&self) -> &AccountRecord {
@@ -522,16 +533,16 @@ impl MeijuAccount {
             })
             .collect())
     }
+}
 
+impl Payload {
     /// Model admission must agree with protected evidence, not only public device metadata.
-    pub(crate) async fn validate_read_model(
+    pub(crate) fn validate_read_model(
         &self,
         device: &Device,
         family: ApplianceFamily,
-        operation: &Operation,
     ) -> Result<()> {
-        let payload = self.load(operation).await?;
-        if !payload.bindings.iter().any(|binding| {
+        if !self.bindings.iter().any(|binding| {
             binding.local.device_id.to_string() == device.id
                 && binding.model.as_deref() == Some(device.model.as_str())
                 && binding.family == family_code(family)
@@ -540,7 +551,9 @@ impl MeijuAccount {
         }
         Ok(())
     }
+}
 
+impl MeijuAccount {
     /// Replace only after native provider validation; keep every established device binding.
     pub async fn replace_session(
         &mut self,
@@ -615,6 +628,13 @@ impl MeijuAccount {
         if let Some(credentials) = credentials {
             payload.version = 4;
             payload.saved_login = Some(SavedLogin::new(credentials));
+        } else {
+            // Commit the same-subject session and lift the durable block in one vault write.
+            payload
+                .saved_login
+                .as_mut()
+                .ok_or_else(unconfirmed)?
+                .blocked = false;
         }
         self.save(&payload, operation).await
     }
@@ -718,35 +738,16 @@ impl MeijuAccount {
             })?;
         CloudId::parse(&serde_json::Value::String(binding.appliance_id.clone()))
     }
+}
 
-    /// Resolve a control only from protected evidence, never a public provider identifier.
-    pub(crate) async fn control_appliance(
-        &self,
-        device_id: &str,
-        connection: &Connection,
-        operation: &Operation,
-    ) -> Result<Appliance> {
-        let appliance = self
-            .bound_appliance(device_id, connection, operation)
-            .await?;
-        if !matches!(
-            appliance.family,
-            ApplianceFamily::AirConditioner | ApplianceFamily::Dishwasher
-        ) {
-            return Err(crate::control::unsupported());
-        }
-        Ok(appliance)
-    }
-
+impl Payload {
     /// Resolve saved identity and listed membership without granting control authority.
-    pub(crate) async fn bound_appliance(
+    pub(crate) fn bound_appliance(
         &self,
         device_id: &str,
         connection: &Connection,
-        operation: &Operation,
     ) -> Result<Appliance> {
-        let payload = self.load(operation).await?;
-        let binding = payload
+        let binding = self
             .bindings
             .iter()
             .find(|binding| binding.local.device_id.to_string() == device_id)
@@ -755,7 +756,7 @@ impl MeijuAccount {
             id: binding.local.connection_id.to_string(),
             adapter: PROVIDER.into(),
             transport: Transport::Cloud,
-            account_id: Some(self.record().id.to_string()),
+            account_id: Some(self.account_id.to_string()),
             identity_ref: binding.local.identity_ref.to_string(),
         };
         if *connection != expected {
@@ -777,6 +778,20 @@ impl MeijuAccount {
             product_profile: ProductProfile::from_stored(&binding.product_profile),
         })
     }
+}
+
+impl MeijuAccount {
+    /// Resolve saved identity and listed membership without granting control authority.
+    pub(crate) async fn bound_appliance(
+        &self,
+        device_id: &str,
+        connection: &Connection,
+        operation: &Operation,
+    ) -> Result<Appliance> {
+        self.load(operation)
+            .await?
+            .bound_appliance(device_id, connection)
+    }
 
     /// Verify the selected local binding before one default cloud query. Core must still
     /// admit the descriptor and validate every returned property before caching the result.
@@ -789,12 +804,16 @@ impl MeijuAccount {
         clock: &dyn Clock,
         operation: &Operation,
     ) -> Result<Snapshot> {
-        self.read_bound_state_with_features(
-            transport, device, component, connection, clock, operation, false,
-        )
-        .await
+        self.load(operation)
+            .await?
+            .read_bound_state_with_features(
+                transport, device, component, connection, clock, operation, false,
+            )
+            .await
     }
+}
 
+impl Payload {
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn read_bound_state_with_features(
         &self,
@@ -806,60 +825,32 @@ impl MeijuAccount {
         operation: &Operation,
         include_features: bool,
     ) -> Result<Snapshot> {
-        let payload = self.load(operation).await?;
-        let appliance = operation
-            .run(async {
-                let binding = payload
-                    .bindings
-                    .iter()
-                    .find(|binding| binding.local.device_id.to_string() == device.id)
-                    .ok_or_else(identity_conflict)?;
-                let expected = Connection {
-                    id: binding.local.connection_id.to_string(),
-                    adapter: PROVIDER.into(),
-                    transport: Transport::Cloud,
-                    account_id: Some(self.record().id.to_string()),
-                    identity_ref: binding.local.identity_ref.to_string(),
-                };
-                if *connection != expected
-                    || !device.connections.contains(connection)
-                    || binding
-                        .model
-                        .as_ref()
-                        .is_some_and(|model| model != &device.model)
-                {
-                    return Err(identity_conflict());
-                }
-                binding.require_listed()?;
-                let family = match binding.family {
-                    0xac if component == "main" => ApplianceFamily::AirConditioner,
-                    0xe1 if component == "main" => ApplianceFamily::Dishwasher,
-                    0xca if matches!(component, "fridge" | "freezer")
-                        || (component == "variable"
-                            && ProductProfile::from_stored(&binding.product_profile)
-                                .three_zone_refrigerator(binding.model.as_deref())) =>
-                    {
-                        ApplianceFamily::Refrigerator
-                    }
-                    _ => return Err(crate::state::unsupported()),
-                };
-                if !device.components.iter().any(|entry| entry.id == component) {
-                    return Err(crate::state::unsupported());
-                }
-                Ok(Appliance {
-                    id: CloudId::parse(&serde_json::Value::String(binding.appliance_id.clone()))?,
-                    family,
-                    name: None,
-                    model: binding.model.clone(),
-                    online_hint: None,
-                    product_profile: ProductProfile::from_stored(&binding.product_profile),
-                })
-            })
-            .await?;
-        drop(payload);
+        let appliance = self.bound_appliance(&device.id, connection)?;
+        if !device.connections.contains(connection)
+            || appliance
+                .model
+                .as_ref()
+                .is_some_and(|model| model != &device.model)
+        {
+            return Err(identity_conflict());
+        }
+        let admitted = match appliance.family {
+            ApplianceFamily::AirConditioner | ApplianceFamily::Dishwasher => component == "main",
+            ApplianceFamily::Refrigerator => {
+                matches!(component, "fridge" | "freezer")
+                    || (component == "variable"
+                        && appliance
+                            .product_profile
+                            .three_zone_refrigerator(appliance.model.as_deref()))
+            }
+            ApplianceFamily::Other(_) => false,
+        };
+        if !admitted || !device.components.iter().any(|entry| entry.id == component) {
+            return Err(crate::state::unsupported());
+        }
         let state = read_cloud_state(
             transport,
-            self.record().credential_ref,
+            self.credential_ref,
             &appliance,
             StateQuery::Default,
             clock,
@@ -913,7 +904,7 @@ impl MeijuAccount {
                 }
                 match read_cloud_state(
                     transport,
-                    self.record().credential_ref,
+                    self.credential_ref,
                     &appliance,
                     query,
                     clock,
@@ -935,7 +926,7 @@ impl MeijuAccount {
                     {
                         return Err(error);
                     }
-                    Err(_) => {
+                    Err(error) => {
                         if !snapshot
                             .warnings
                             .iter()
@@ -944,6 +935,12 @@ impl MeijuAccount {
                             snapshot
                                 .warnings
                                 .push("An optional AC state query is unavailable.".into());
+                        }
+                        if matches!(
+                            error.code.as_str(),
+                            "MIDEA_REQUEST_FAILED" | "CLOUD_UNREACHABLE" | "READ_TIMEOUT"
+                        ) {
+                            break;
                         }
                     }
                 }
@@ -964,8 +961,10 @@ impl MeijuAccount {
         }
         operation.run(async { Ok(snapshot) }).await
     }
+}
 
-    async fn load(&self, operation: &Operation) -> Result<Payload> {
+impl MeijuAccount {
+    pub(crate) async fn load(&self, operation: &Operation) -> Result<Payload> {
         let bytes = self.lease.read_session(operation).await?;
         let payload = operation
             .run(async { Payload::decode(&bytes, self.record()) })
