@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'target_stepper.dart';
 import 'localization.dart';
 import 'package:flutter/material.dart';
 import 'blocks.dart';
@@ -205,7 +207,7 @@ class CompartmentControls extends StatelessWidget {
   });
   final HomeController controller;
   final ActionHandler onAction;
-  final void Function(String component, num target) onTarget;
+  final FutureOr<void> Function(String component, num target) onTarget;
   final void Function(
     String component,
     String capability,
@@ -557,42 +559,78 @@ class CompartmentControls extends StatelessWidget {
         final isTarget =
             capability['id'] == 'climate' && entry.key == 'target_temperature';
         if (isTarget && direct && step != null) {
-          num? stepCandidate(int direction) {
-            if (pendingComponent != null ||
-                controller.busy ||
-                target is! num ||
-                !_inlineArgumentSupported(
-                  parameters!,
-                  'target_temperature',
-                  schema,
-                ) ||
-                !_inlineValueAllowed(target, schema))
-              return null;
-            final next = _decimalStep(target, step, direction);
-            if (next == null ||
-                !_inlineValueAllowed(next, schema) ||
-                !controller.canControlValue(
-                  'climate',
-                  'set',
-                  'target_temperature',
-                  next,
-                  componentId: id,
-                ))
-              return null;
-            return next;
-          }
+          final epoch = controller.controlEpoch,
+              device = controller.selectedDevice;
+          bool allowed(num next) =>
+              pendingComponent == null &&
+              !controller.busy &&
+              controller.isForeground &&
+              controller.selectedDevice == device &&
+              controller.controlEpoch == epoch &&
+              target is num &&
+              controller.componentSnapshot(
+                    id,
+                  )?['observations']?['climate.target_temperature']?['value'] ==
+                  target &&
+              _inlineArgumentSupported(
+                parameters!,
+                'target_temperature',
+                schema,
+              ) &&
+              _inlineValueAllowed(target, schema) &&
+              _inlineValueAllowed(next, schema) &&
+              controller.canControlValue(
+                'climate',
+                'set',
+                'target_temperature',
+                next,
+                componentId: id,
+              );
+          trailing[rows.length] = TargetStepper(
+            key: ValueKey((device, id, epoch, target)),
+            observed: target is num ? target : null,
+            canSubmit: allowed,
+            onSubmit: (v) => onTarget(id, v),
+            builder: (requested, request) {
+              num? candidate(int direction) {
+                final base = requested ?? target;
+                if (base is! num) return null;
+                final next = _decimalStep(base, step, direction);
+                return next != null && allowed(next) ? next : null;
+              }
 
-          final increase = stepCandidate(1);
-          final decrease = stepCandidate(-1);
-          trailing[rows.length] = InlineStepper(
-            key: ValueKey('component-stepper:$id'),
-            label: localize(
-              context,
-              UiMessage('{component} target', {'component': UiMessage(label)}),
-            ),
-            value: propertyValue(target, entry.value as Json),
-            onIncrease: increase == null ? null : () => onTarget(id, increase),
-            onDecrease: decrease == null ? null : () => onTarget(id, decrease),
+              final increase = candidate(1), decrease = candidate(-1);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  InlineStepper(
+                    key: ValueKey('component-stepper:$id'),
+                    label: localize(
+                      context,
+                      UiMessage('{component} target', {
+                        'component': UiMessage(label),
+                      }),
+                    ),
+                    value: propertyValue(
+                      requested ?? target,
+                      entry.value as Json,
+                    ),
+                    onIncrease: increase == null
+                        ? null
+                        : () => request(increase),
+                    onDecrease: decrease == null
+                        ? null
+                        : () => request(decrease),
+                  ),
+                  if (requested != null)
+                    Copy(
+                      UiMessage('Requested: {value}', {
+                        'value': propertyValue(requested, entry.value as Json),
+                      }),
+                    ),
+                ],
+              );
+            },
           );
         }
         rows.add([

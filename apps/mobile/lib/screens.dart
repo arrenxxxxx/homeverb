@@ -227,7 +227,13 @@ class ScreenView extends StatelessWidget {
         onHomeRefresh != null &&
         const {'D01', 'D03', 'D11', 'D12'}.contains(id);
     Widget wrapRefresh(Widget child) => refreshable
-        ? HomePullRefresh(onRefresh: onHomeRefresh!, child: child)
+        ? HomePullRefresh(
+            key: ValueKey(
+              home is DeviceHome ? (home as DeviceHome).filter : null,
+            ),
+            onRefresh: onHomeRefresh!,
+            child: child,
+          )
         : child;
     return LightBackground(
       child: LayoutBuilder(

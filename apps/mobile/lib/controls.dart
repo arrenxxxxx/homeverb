@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'controller.dart';
 import 'client_contract.dart';
 import 'device_readings.dart';
+import 'receipts.dart';
 import 'skin.dart';
 
 String controlLabel(String id) {
@@ -197,6 +198,13 @@ class _CapabilityActionFormState extends State<CapabilityActionForm> {
   bool saving = false;
   String? route;
   Json get descriptor => widget.capability['actions'][widget.action] as Json;
+  List<String> get transports =>
+      (descriptor['transports'] as List? ?? []).cast<String>();
+  String? get selectedRoute => transports.length == 1
+      ? transports.single
+      : transports.contains(route)
+      ? route
+      : null;
   Json get parameters => descriptor['parameters'] as Json;
   Json get properties => parameters['properties'] as Json? ?? {};
   String parameterLabel(String name) =>
@@ -237,7 +245,7 @@ class _CapabilityActionFormState extends State<CapabilityActionForm> {
       descriptor,
       trustedApproval: widget.onPrepare != null,
     );
-    if (descriptor['risk'] == 'elevated' && route == null)
+    if (descriptor['risk'] == 'elevated' && selectedRoute == null)
       error ??= 'Choose one explicit connection.';
     for (final name in parameters['required'] as List? ?? []) {
       if (!args.containsKey(name)) {
@@ -272,7 +280,7 @@ class _CapabilityActionFormState extends State<CapabilityActionForm> {
       message = null;
     });
     final success = descriptor['risk'] == 'elevated' && widget.onPrepare != null
-        ? await widget.onPrepare!(args, route!)
+        ? await widget.onPrepare!(args, selectedRoute!)
         : await widget.onSubmit(args);
     if (!mounted) return;
     setState(() {
@@ -312,12 +320,10 @@ class _CapabilityActionFormState extends State<CapabilityActionForm> {
         Wrap(
           spacing: 8,
           children: [
-            for (final transport in descriptor['transports'] as List)
+            for (final transport in transports)
               ChoiceChip(
-                label: Text(
-                  localize(context, controlLabel(transport as String)),
-                ),
-                selected: route == transport,
+                label: Text(localize(context, routeLabel(transport))),
+                selected: selectedRoute == transport,
                 onSelected: saving
                     ? null
                     : (selected) =>

@@ -4544,4 +4544,16 @@ class Translations with BaseTranslations<AppLocale, Translations> {
 
 	/// en-US: 'Estimated {value} min'
 	String mobileEstimatedProgramMinutes({required Object value}) => 'Estimated ${value} min';
+
+	/// en-US: 'Manage device'
+	String get mobileManageDevice => 'Manage device';
+
+	/// en-US: 'Show password'
+	String get mobileShowPassword => 'Show password';
+
+	/// en-US: 'Hide password'
+	String get mobileHidePassword => 'Hide password';
+
+	/// en-US: 'Additional option (required)'
+	String get mobileRequiredAdditionalOption => 'Additional option (required)';
 }

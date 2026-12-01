@@ -209,6 +209,64 @@ void main() {
   });
 
   testWidgets(
+    'authentication and timeout failures keep the sign-in form and its remark',
+    (tester) async {
+      final core = AccountFixture();
+      final controller = HomeController(core, AccountPreferences());
+      final key = GlobalKey<NativeAppState>();
+      await tester.pumpWidget(
+        NativeApp(
+          key: key,
+          catalog: (await tester.runAsync(ScreenCatalog.load))!,
+          controller: controller,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await key.currentState!.go('P03');
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('field:Account name')),
+        'Fictional kitchen',
+      );
+      await key.currentState!.action('Continue to Sign In');
+      await tester.pumpAndSettle();
+      for (final failure in [
+        ('AUTH_REQUIRED', 'Reconnect this platform account to continue.'),
+        ('DEADLINE_EXCEEDED', 'The operation timed out.'),
+      ]) {
+        core.connectionError = failure.$1;
+        await tester.enterText(
+          find.byKey(const ValueKey('credential:Meiju account')),
+          'fictional-login',
+        );
+        final password = find.byKey(const ValueKey('credential:Password'));
+        await tester.enterText(password, 'fictional-password');
+        final submit = find.text('Sign In and Retrieve Devices');
+        await tester.ensureVisible(submit);
+        await tester.tap(submit);
+        await tester.pumpAndSettle();
+        expect(key.currentState!.id, 'P04');
+        expect(core.connectionLabels.last, 'Fictional kitchen');
+        expect(controller.accountNeedsReload, false);
+        expect(find.text(failure.$2), findsOneWidget);
+        expect(find.text('Reload Accounts'), findsNothing);
+        expect(submit, findsOneWidget);
+        expect(tester.widget<TextField>(password).controller!.text, isEmpty);
+      }
+      await key.currentState!.action('Back');
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('field:Account name')))
+            .controller!
+            .text,
+        'Fictional kitchen',
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'account clicks use exact identities, preserve partial results and confirm changed removal scope',
     (tester) async {
       tester.view.physicalSize = const Size(780, 1688);

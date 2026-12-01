@@ -7,6 +7,8 @@ import 'package:homeverb_mobile/compartment_controls.dart';
 import 'package:homeverb_mobile/controller.dart';
 import 'package:homeverb_mobile/device_detail_controls.dart';
 import 'package:homeverb_mobile/native_client.dart';
+import 'package:homeverb_mobile/main.dart';
+import 'package:homeverb_mobile/screens.dart' show ScreenCatalog;
 import 'package:homeverb_mobile/preferences.dart';
 import 'package:homeverb_mobile/skin.dart';
 
@@ -402,6 +404,53 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
+  for (final skin in ['window_light', 'sky_blue']) {
+    testWidgets(
+      '$skin detail opens management for the same device and returns with Back',
+      (tester) async {
+        final core = CompartmentFixture();
+        final prefs = LocalPreferences.memory();
+        await prefs.save({'skin_id': skin});
+        final c = HomeController(core, prefs);
+        final app = GlobalKey<NativeAppState>();
+        await tester.pumpWidget(
+          NativeApp(
+            key: app,
+            catalog: (await tester.runAsync(ScreenCatalog.load))!,
+            controller: c,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Example refrigerator').first);
+        await tester.pumpAndSettle();
+        final manage = find.text('Manage device');
+        await tester.ensureVisible(manage);
+        await tester.tap(manage);
+        await tester.pumpAndSettle();
+        expect(app.currentState!.id, 'D05');
+        expect(c.selectedDevice, core.device['id']);
+        for (final label in [
+          'Rename',
+          'Move to Room',
+          'Reorder Devices',
+          'Select Devices',
+          'Device Information',
+        ]) {
+          expect(find.text(label), findsWidgets);
+        }
+        await app.currentState!.action('Device Information');
+        await tester.pumpAndSettle();
+        await app.currentState!.action('Connection');
+        expect(app.currentState!.id, 'D08');
+        await app.currentState!.action('Back');
+        await app.currentState!.action('Back');
+        await app.currentState!.action('Back');
+        expect(app.currentState!.id, 'C08');
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
   testWidgets('component actions and device information are inline', (
     tester,
   ) async {

@@ -126,6 +126,7 @@ class NativeApp extends StatefulWidget {
 
 class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
   HomeController get c => widget.controller;
+  static const rootTabs = {'D01', 'P01', 'S01'};
   String id = 'D01';
   final List<String> history = [];
   final List<Json> receiptParents = [];
@@ -272,7 +273,8 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
     bool preservePending = false,
     String? accountId,
   }) async {
-    if (!mounted) return;
+    final root = rootTabs.contains(target);
+    if (!mounted || (root && id == target)) return;
     feedback.clear();
     final deviceHistory = ['C01', 'C08', 'D06'].contains(id);
     if (id == 'D03') savedSearch = c.search;
@@ -281,7 +283,11 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
     setState(() {
       navigation++;
       receiptParents.clear();
-      if (!back) history.add(id);
+      if (root) {
+        history.clear();
+      } else if (!back) {
+        history.add(id);
+      }
       id = target;
       homeRefreshFailure = null;
       accountEditor = null;
@@ -289,7 +295,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
       c.search = target == 'D03' ? savedSearch : '';
     });
     c.setAutomaticRefreshView(refreshView(target));
-    if (['D01', 'P01', 'S01'].contains(target)) {
+    if (root) {
       unawaited(c.saveRootPreference(target));
     }
     if (target == 'P09' && accountId != null) await c.selectAccount(accountId);
@@ -461,12 +467,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
       changed();
       return;
     }
-    if (label == 'View all devices') {
-      c.filter = 'All';
-      c.visibleCardsChanged();
-      changed();
-      return;
-    }
+    if (label == 'View all devices') return action('room:All');
     if (label == 'Retry History') {
       await c.loadHistory(deviceOnly: historyForDevice);
       return;
@@ -856,9 +857,17 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
     }
     if (label.startsWith('room:')) {
       final name = label.substring(5);
-      c.filter = name == 'All' || name == 'Unassigned'
+      final filter = name == 'All' || name == 'Unassigned'
           ? name
           : c.rooms.firstWhere((r) => r['name'] == name)['id'];
+      if (filter == c.filter) return;
+      if (homeRefreshing) {
+        c.cancelPending();
+        homeRefreshEpoch = null;
+      }
+      homeRefreshFailure = null;
+      feedback.clear();
+      c.filter = filter;
       c.visibleCardsChanged();
       changed();
       return;
@@ -889,7 +898,8 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
     if (label.startsWith('open:') ||
         label.startsWith('power:') ||
         label.startsWith('menu:')) {
-      final openingDuringRefresh = label.startsWith('open:') && homeRefreshing;
+      final openingDuringRefresh =
+          label.startsWith('open:') && homeRefreshWork != null;
       final openingDuringPower =
           label.startsWith('open:') && quickPowerDrain != null;
       if ((c.busy &&
@@ -980,11 +990,15 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
         final work = c.refreshCards();
         homeRefreshWork = work;
         final success = await work;
-        if (identical(homeRefreshWork, work)) homeRefreshWork = null;
+        if (!identical(homeRefreshWork, work)) return;
+        homeRefreshWork = null;
         if (!mounted) return;
         final failure = c.error;
         final current =
-            epoch == navigation && activity == activityEpoch && c.isForeground;
+            homeRefreshEpoch == epoch &&
+            epoch == navigation &&
+            activity == activityEpoch &&
+            c.isForeground;
         setState(() {
           homeRefreshEpoch = null;
           if (!success && failure != null) {
@@ -1296,6 +1310,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
       'Local Data': 'S04',
       'Diagnostics': 'S07',
       'About': 'S08',
+      'Manage device': 'D05',
       'Rename': 'D07',
       'Name': 'D07',
       'Move to Room': 'R03',
@@ -1393,7 +1408,12 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
     final ui = Map<String, dynamic>.from(original);
     List<dynamic>? b;
     if (id.startsWith('P')) {
-      b = accountBlocks(c, id, refreshing: accountRefreshing);
+      b = accountBlocks(
+        c,
+        id,
+        refreshing: accountRefreshing,
+        connectionLabel: connectionLabel,
+      );
       if (id == 'P01') ui['header'] = 'Linked accounts';
       if (id == 'P02') ui['header'] = 'Add a platform account';
       if (id == 'P03') ui['header'] = 'Connect Meiju';
@@ -2930,7 +2950,8 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
         skinId: c.preferences.skin,
       ),
       home: PopScope(
-        canPop: false,
+        canPop:
+            rootTabs.contains(id) && history.isEmpty && accountEditor == null,
         onPopInvokedWithResult: (popped, _) {
           if (!popped) action('Back');
         },
@@ -2972,7 +2993,7 @@ class NativeAppState extends State<NativeApp> with WidgetsBindingObserver {
                       !c.openingDevice &&
                       quickPowerDevice == null &&
                       !accountRefreshing &&
-                      !homeRefreshing &&
+                      homeRefreshWork == null &&
                       id != 'C10' &&
                       id != 'S05' &&
                       id != 'S07' &&

@@ -1014,6 +1014,8 @@ class Rows extends StatelessWidget {
                           if ((!toggle &&
                                   !inline &&
                                   combinedWidth > c.maxWidth - 18) ||
+                              (rowTrailing != null &&
+                                  combinedWidth > c.maxWidth - 36) ||
                               (inline && scale > 1))
                             return Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1610,6 +1612,7 @@ class DeviceTile extends StatelessWidget {
             key: ValueKey('card-open:$deviceKey'),
             borderRadius: BorderRadius.circular(22),
             onTap: () => onAction('open:$deviceKey'),
+            onLongPress: () => onAction('menu:$deviceKey'),
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 154),
               child: Padding(
@@ -1732,7 +1735,7 @@ class DeviceTile extends StatelessWidget {
                           if (large) ...[
                             Positioned(
                               left: 138,
-                              right: 14,
+                              right: allowRemoval ? 60 : 14,
                               top: 23,
                               child: Copy(
                                 data == null ? d[0] : LiteralText(d[0]),
@@ -1768,7 +1771,7 @@ class DeviceTile extends StatelessWidget {
                             if (hasCaption)
                               Positioned(
                                 left: 138,
-                                right: 14,
+                                right: allowRemoval ? 48 : 14,
                                 top: 154,
                                 child: Copy(
                                   d[3],
@@ -1821,6 +1824,7 @@ class DeviceTile extends StatelessWidget {
                                   size: 10,
                                   color: secondary,
                                 ),
+                                right: allowRemoval ? 48 : 14,
                               ),
                           ],
                         ],
@@ -1831,32 +1835,16 @@ class DeviceTile extends StatelessWidget {
           if (presentation?.showPower ?? (kind != 'sensor'))
             Positioned(
               right: large ? 14 : 8,
-              bottom: large ? 15 : 19,
+              top: allowRemoval ? 4 : null,
+              bottom: allowRemoval
+                  ? null
+                  : large
+                  ? 15
+                  : 19,
               child: powerShortcut(),
             ),
-          Positioned(
-            right: 0,
-            top: 0,
-            child: allowRemoval
-                ? removalMenu()
-                : Semantics(
-                    label: localize(
-                      context,
-                      UiMessage('Menu {name}', {'name': d[0]}),
-                    ),
-                    button: true,
-                    child: Tooltip(
-                      message: localize(
-                        context,
-                        UiMessage('Menu {name}', {'name': d[0]}),
-                      ),
-                      child: InkWell(
-                        onTap: () => onAction('menu:$deviceKey'),
-                        child: const SizedBox(width: 48, height: 48),
-                      ),
-                    ),
-                  ),
-          ),
+          if (allowRemoval)
+            Positioned(right: 0, bottom: 0, child: removalMenu()),
         ],
       ),
     );

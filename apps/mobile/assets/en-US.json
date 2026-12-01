@@ -1501,5 +1501,9 @@
   "vendor.midea.dishwasher.details.lower_zone_boost.false": "Disabled",
   "vendor.midea.dishwasher.details.child_lock.true": "Enabled",
   "vendor.midea.dishwasher.details.child_lock.false": "Disabled",
-  "mobile.estimated_program_minutes": "Estimated {value} min"
+  "mobile.estimated_program_minutes": "Estimated {value} min",
+  "mobile.manageDevice": "Manage device",
+  "mobile.showPassword": "Show password",
+  "mobile.hidePassword": "Hide password",
+  "mobile.requiredAdditionalOption": "Additional option (required)"
 }

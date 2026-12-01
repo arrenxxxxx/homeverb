@@ -412,7 +412,10 @@ class _ApplianceControlsState extends State<ApplianceControls> {
                               option,
                             )
                         ? null
-                        : (_) => send(action, {name: option}),
+                        : (_) {
+                            if (option != observed(name))
+                              send(action, {name: option});
+                          },
                   ),
               ],
             ),
@@ -427,16 +430,16 @@ class _ApplianceControlsState extends State<ApplianceControls> {
     final action = widget.family == 'sensor' ? null : setter(name);
     if (action != null) handled.add(action);
     final value = observed(name);
+    final tappable =
+        action != null &&
+        !busy &&
+        c.isForeground &&
+        (value is! bool ||
+            c.canControlValue(widget.family, action, name, !value));
     return [
       controlLabel(name),
       value is bool ? propertyValue(value, properties[name]) : display(name),
-      action == null ||
-              busy ||
-              !c.isForeground ||
-              (value is bool &&
-                  !c.canControlValue(widget.family, action, name, !value))
-          ? null
-          : 'property:$name',
+      tappable ? 'property:$name' : null,
       if (pendingFor(action, name))
         Row(
           mainAxisSize: MainAxisSize.min,
@@ -447,7 +450,15 @@ class _ApplianceControlsState extends State<ApplianceControls> {
           ],
         )
       else if (value == null && c.readingLoading(c.component))
-        const ReadingValue('—', loading: true),
+        const ReadingValue('—', loading: true)
+      else if (tappable && value is! bool)
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Copy(display(name), size: 12, color: muted, control: true),
+            const Icon(Icons.chevron_right, size: 18, color: muted),
+          ],
+        ),
     ];
   }
 

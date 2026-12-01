@@ -66,6 +66,16 @@ void main() {
             .replaceAll('{device}', 'Fictional dishwasher')
             .replaceAll('{additional}', 'One extra rinse');
         expect(find.text(expected), findsOneWidget);
+        final context = tester.element(find.byType(ApprovalReview));
+        final local = DisplayPreview(action, additional).expiresAt.toLocal();
+        final clock = MaterialLocalizations.of(
+          context,
+        ).formatTimeOfDay(TimeOfDay.fromDateTime(local));
+        expect(find.textContaining(clock), findsOneWidget);
+        expect(
+          find.textContaining(local.toUtc().toIso8601String()),
+          findsOneWidget,
+        );
         expect(confirmed, 0);
         expect(tester.takeException(), isNull);
       });

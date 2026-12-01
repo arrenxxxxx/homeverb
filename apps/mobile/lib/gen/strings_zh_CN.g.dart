@@ -1536,4 +1536,8 @@ class TranslationsZhCn extends Translations with BaseTranslations<AppLocale, Tra
 	@override String get vendorMideaDishwasherDetailsChildLockTrue => '\u5df2\u5f00\u542f';
 	@override String get vendorMideaDishwasherDetailsChildLockFalse => '\u5df2\u5173\u95ed';
 	@override String mobileEstimatedProgramMinutes({required Object value}) => '\u9884\u8ba1 ${value} \u5206\u949f';
+	@override String get mobileManageDevice => '\u7ba1\u7406\u8bbe\u5907';
+	@override String get mobileShowPassword => '\u663e\u793a\u5bc6\u7801';
+	@override String get mobileHidePassword => '\u9690\u85cf\u5bc6\u7801';
+	@override String get mobileRequiredAdditionalOption => '\u9644\u52a0\u9009\u9879\uff08\u5fc5\u9009\uff09';
 }

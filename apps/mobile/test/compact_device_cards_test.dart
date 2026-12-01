@@ -168,6 +168,12 @@ void main() {
             tester.getSize(tiles.first).height,
           );
         }
+        final card = tester.getRect(find.byType(DeviceTile).first);
+        final menu = tester.getCenter(
+          find.byKey(const ValueKey('card-menu:ac-on')),
+        );
+        expect(menu.dx, greaterThan(card.center.dx));
+        expect(menu.dy, greaterThan(card.center.dy));
         await tester.tap(find.byKey(const ValueKey('card-menu:ac-on')));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Remove device'));
@@ -230,7 +236,7 @@ void main() {
     }
   }
 
-  testWidgets('compact card opens directly and has no extra menu gestures', (
+  testWidgets('compact card opens directly and long press opens management', (
     tester,
   ) async {
     final actions = <String>[];
@@ -248,7 +254,13 @@ void main() {
     expect(actions.last, 'open:ac-on');
     await tester.longPressAt(tester.getTopLeft(open) + const Offset(25, 25));
     await tester.pump();
-    expect(actions.where((v) => v.startsWith('menu:')), isEmpty);
+    expect(actions.last, 'menu:ac-on');
+    await grid(tester, skin: 'window_light', action: actions.add);
+    final corner =
+        tester.getTopRight(find.byType(DeviceTile).first) +
+        const Offset(-15, 15);
+    await tester.tapAt(corner);
+    expect(actions.last, 'open:ac-on');
     expect(tester.takeException(), isNull);
   });
 

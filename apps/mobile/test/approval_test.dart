@@ -322,7 +322,7 @@ void main({bool deviceRun = false}) {
         await tap('Start');
         expect(app.currentState!.id, 'C10');
         await tap('normal');
-        await tap('Cloud');
+        await tap('Provider cloud');
       }
 
       Future<void> capture(String name) async {

@@ -190,7 +190,21 @@ void main() {
           .descendant(of: stepper, matching: find.byType(InkWell))
           .last;
       await tester.tap(increase);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Requested: -17°C'), findsOneWidget);
+      await tester.tap(increase);
+      await tester.pump(const Duration(milliseconds: 399));
+      expect(find.text('Requested: -16°C'), findsOneWidget);
+      expect(core.calls.where((call) => call['method'] == 'execute'), isEmpty);
+      await tester.pump(const Duration(milliseconds: 1));
       await tester.pump();
+      expect(find.text('Requested: -16°C'), findsOneWidget);
+      expect(
+        core.calls.singleWhere(
+          (call) => call['method'] == 'execute',
+        )['command']['arguments'],
+        {'target_temperature': -16},
+      );
       expect(
         find.byKey(const ValueKey('component-pending:freezer')),
         findsOneWidget,

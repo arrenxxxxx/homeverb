@@ -310,7 +310,14 @@ void main() {
                 .selected,
             true,
           );
-          await tap(find.text('Cloud'));
+          expect(
+            tester
+                .widget<ChoiceChip>(
+                  find.widgetWithText(ChoiceChip, 'Provider cloud'),
+                )
+                .selected,
+            isTrue,
+          );
           await tap(find.text('Review Command'));
           expect(core.prepared?['arguments'], {
             'program': 'eco_wash',
@@ -343,7 +350,14 @@ void main() {
               reason: '$scenario ${c.snapshot}',
             );
             await tap(find.byKey(ValueKey('control:0:${scenario.$3}')));
-            await tap(find.text('Cloud'));
+            expect(
+              tester
+                  .widget<ChoiceChip>(
+                    find.widgetWithText(ChoiceChip, 'Provider cloud'),
+                  )
+                  .selected,
+              isTrue,
+            );
             await tap(find.text('Review Command'));
             expect(
               core.prepared,

@@ -76,6 +76,13 @@ class InlineDeviceInformation extends StatelessWidget {
           onAction: onAction,
         ),
         ActionButton(
+          'Manage device',
+          style: 'secondary',
+          onPressed: controller.isForeground
+              ? () => onAction('Manage device')
+              : null,
+        ),
+        ActionButton(
           'Recent Operations',
           style: 'secondary',
           onPressed: controller.busy || !controller.isForeground
@@ -801,42 +808,6 @@ class _DishwasherPanelState extends State<DishwasherPanel> {
           )
         else if (!known && !c.readingLoading(component))
           const Copy('Control unavailable.', color: muted),
-        if (actions['start_cycle'] != null && programs.isNotEmpty) ...[
-          card([
-            heading('Next wash program (choose one)'),
-            choices('program', programs, _program),
-          ]),
-          if (additional.isNotEmpty)
-            card([
-              heading('Additional option (choose one)'),
-              const Copy(
-                'This device accepts one additional option, not a combination.',
-                size: DeviceTypography.secondary,
-                color: muted,
-              ),
-              choices('additional', additional, _additional),
-            ]),
-          if (idle && admitted('start_cycle')) ...[
-            const SizedBox(height: 10),
-            const Copy(
-              'Selecting options does not start the appliance.',
-              size: DeviceTypography.secondary,
-              color: muted,
-            ),
-            action(
-              'start_cycle',
-              enabled: ready,
-              selection: draft,
-              label: _program == null
-                  ? 'Select a wash program'
-                  : UiMessage('Start {program}', {
-                      'program': UiMessage(
-                        controlLabel('$id.program.$_program'),
-                      ),
-                    }),
-            ),
-          ],
-        ],
         if (currentStateAllows('pause_cycle') && admitted('pause_cycle'))
           action('pause_cycle'),
         if (currentStateAllows('resume_cycle') && admitted('resume_cycle'))
@@ -868,6 +839,46 @@ class _DishwasherPanelState extends State<DishwasherPanel> {
               ],
             ),
           ], subdued: true),
+        ],
+        if (actions['start_cycle'] != null && programs.isNotEmpty) ...[
+          card([
+            heading('Next wash program (choose one)'),
+            choices('program', programs, _program),
+          ]),
+          if (additional.isNotEmpty)
+            card([
+              heading(
+                (schema['required'] as List? ?? []).contains('additional')
+                    ? 'Additional option (required)'
+                    : 'Additional option (choose one)',
+              ),
+              const Copy(
+                'This device accepts one additional option, not a combination.',
+                size: DeviceTypography.secondary,
+                color: muted,
+              ),
+              choices('additional', additional, _additional),
+            ]),
+          if (idle && admitted('start_cycle')) ...[
+            const SizedBox(height: 10),
+            const Copy(
+              'Selecting options does not start the appliance.',
+              size: DeviceTypography.secondary,
+              color: muted,
+            ),
+            action(
+              'start_cycle',
+              enabled: ready,
+              selection: draft,
+              label: _program == null
+                  ? 'Select a wash program'
+                  : UiMessage('Start {program}', {
+                      'program': UiMessage(
+                        controlLabel('$id.program.$_program'),
+                      ),
+                    }),
+            ),
+          ],
         ],
         if (idle && admitted(status == 'power_off' ? 'power_on' : 'power_off'))
           action(

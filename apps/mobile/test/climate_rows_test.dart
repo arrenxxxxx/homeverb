@@ -255,6 +255,45 @@ void main() {
     },
   );
 
+  testWidgets(
+    'a long bounded speed range uses a discrete slider and dispatches only its final value',
+    (tester) async {
+      final (core, c) = await open(tester);
+      core.capabilities.last['actions'].remove('set_fan_speed');
+      field(core, 'wind_speed', {
+        'type': 'integer',
+        'minimum': 2,
+        'maximum': 32,
+        'multipleOf': 2,
+      }, 8);
+      await c.refresh();
+      await tester.pumpAndSettle();
+      final row = find.byKey(const ValueKey('climate-row:Fan speed'));
+      expect(
+        find.descendant(of: row, matching: find.text('Choose one')),
+        findsNothing,
+      );
+      final slider = tester.widget<Slider>(
+        find.descendant(of: row, matching: find.byType(Slider)),
+      );
+      expect(slider.divisions, 15);
+      core.calls.clear();
+      slider.onChanged!(16);
+      await tester.pump();
+      expect(core.calls, isEmpty);
+      slider.onChangeEnd!(16);
+      await tester.pumpAndSettle();
+      expect(
+        core.calls.singleWhere(
+          (v) => v['method'] == 'execute',
+        )['command']['arguments'],
+        {'wind_speed': 16},
+      );
+      expect(c.observed('vendor.midea.ac.wind_speed'), 8);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('numeric speed uses bounded steps and enums remain presets', (
     tester,
   ) async {

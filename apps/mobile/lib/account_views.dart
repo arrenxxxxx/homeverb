@@ -336,6 +336,7 @@ List<dynamic> accountBlocks(
   HomeController c,
   String id, {
   bool refreshing = false,
+  String connectionLabel = '',
 }) {
   final account = c.account;
   final state = account?['credential_state'];
@@ -389,7 +390,7 @@ List<dynamic> accountBlocks(
       return [
         ['hero', 'platform', 'Meiju', 'Mainland China'],
         if (c.selectedAccount == null) ...[
-          ['field', 'Account name', ''],
+          ['field', 'Account name', connectionLabel],
           ['note', 'Optional. Uses your sign-in account when blank.'],
         ],
         [
@@ -639,7 +640,9 @@ class _AccountSignInState extends State<AccountSignIn>
   final login = TextEditingController(), password = TextEditingController();
   String? error;
   CredentialReadiness? readiness;
-  bool foreground = true, submitting = false;
+  final passwordFocus = FocusNode();
+  final submitBuffers = <Uint8List>[];
+  bool foreground = true, submitting = false, showPassword = false;
   int checkEpoch = 0;
   bool get canEnter =>
       readiness == CredentialReadiness.ready ||
@@ -660,6 +663,11 @@ class _AccountSignInState extends State<AccountSignIn>
   }
 
   void clear() {
+    for (final buffer in submitBuffers) {
+      buffer.fillRange(0, buffer.length, 0);
+    }
+    submitBuffers.clear();
+    showPassword = false;
     login.clear();
     password.clear();
   }
@@ -683,6 +691,7 @@ class _AccountSignInState extends State<AccountSignIn>
     clear();
     login.dispose();
     password.dispose();
+    passwordFocus.dispose();
     super.dispose();
   }
 
@@ -704,6 +713,7 @@ class _AccountSignInState extends State<AccountSignIn>
     final loginBytes = Uint8List.fromList(login.text.codeUnits);
     final passwordBytes = Uint8List.fromList(password.text.codeUnits);
     clear();
+    submitBuffers.addAll([loginBytes, passwordBytes]);
     final epoch = ++checkEpoch;
     setState(() {
       error = null;
@@ -722,6 +732,7 @@ class _AccountSignInState extends State<AccountSignIn>
     } finally {
       loginBytes.fillRange(0, loginBytes.length, 0);
       passwordBytes.fillRange(0, passwordBytes.length, 0);
+      submitBuffers.clear();
       if (mounted) setState(() => submitting = false);
     }
   }
@@ -762,7 +773,18 @@ class _AccountSignInState extends State<AccountSignIn>
                 key: ValueKey('credential:$label'),
                 enabled: !widget.busy && !submitting,
                 controller: controller,
-                obscureText: secret,
+                focusNode: secret ? passwordFocus : null,
+                obscureText: secret && !showPassword,
+                textInputAction: secret
+                    ? TextInputAction.done
+                    : TextInputAction.next,
+                onSubmitted: (_) {
+                  if (secret) {
+                    submit();
+                  } else {
+                    passwordFocus.requestFocus();
+                  }
+                },
                 autocorrect: false,
                 enableSuggestions: false,
                 enableIMEPersonalizedLearning: false,
@@ -774,6 +796,28 @@ class _AccountSignInState extends State<AccountSignIn>
                 textAlignVertical: TextAlignVertical.center,
                 decoration: InputDecoration(
                   border: InputBorder.none,
+                  suffixIcon: secret
+                      ? IconButton(
+                          constraints: const BoxConstraints.tightFor(
+                            width: 48,
+                            height: 48,
+                          ),
+                          tooltip: localize(
+                            context,
+                            showPassword ? 'Hide password' : 'Show password',
+                          ),
+                          onPressed: widget.busy || submitting
+                              ? null
+                              : () => setState(
+                                  () => showPassword = !showPassword,
+                                ),
+                          icon: Icon(
+                            showPassword
+                                ? Icons.visibility_off_outlined
+                                : Icons.visibility_outlined,
+                          ),
+                        )
+                      : null,
                   prefixIcon: Icon(
                     secret
                         ? Icons.lock_outline_rounded
@@ -783,7 +827,9 @@ class _AccountSignInState extends State<AccountSignIn>
                   ),
                   contentPadding: fieldTextPadding(
                     context,
-                    secret && value.text.isNotEmpty ? '•' : value.text,
+                    secret && !showPassword && value.text.isNotEmpty
+                        ? '•'
+                        : value.text,
                   ),
                 ),
               ),
@@ -889,8 +935,7 @@ class _AccountSignInState extends State<AccountSignIn>
                   child: FeedbackNotice(
                     title: 'Unable to connect',
                     message:
-                        error ??
-                        'Check your account, password and network, then try again. Your saved devices have not been removed.',
+                        error ?? friendlyError(context, widget.externalError!),
                     warning: true,
                   ),
                 ),

@@ -1894,33 +1894,43 @@ class HomeController extends ChangeNotifier {
   ) async {
     try {
       final loginLabel = maskedAccountLogin(login);
-      return await perform(() async {
-        if (!canSignIn)
-          throw NativeFailure(
-            'AUTH_FLOW_UNSUPPORTED',
-            'This account flow is unavailable.',
+      return await perform(
+        () async {
+          if (!canSignIn)
+            throw NativeFailure(
+              'AUTH_FLOW_UNSUPPORTED',
+              'This account flow is unavailable.',
+            );
+          accountReport = null;
+          final epoch = _readEpoch;
+          accountReport = await accountClient!.connectAccount(
+            login: login,
+            password: password,
+            label: label.trim().isNotEmpty
+                ? label.trim()
+                : loginLabel ?? 'Meiju account',
+            accountId: selectedAccount,
           );
-        accountNeedsReload = true;
-        accountReport = null;
-        final epoch = _readEpoch;
-        accountReport = await accountClient!.connectAccount(
-          login: login,
-          password: password,
-          label: label.trim().isNotEmpty
-              ? label.trim()
-              : loginLabel ?? 'Meiju account',
-          accountId: selectedAccount,
-        );
-        validateAccountReport(accountReport!);
-        selectedAccount = accountReport!['account']['id'] as String;
-        if (_foreground &&
-            epoch == _readEpoch &&
-            loginLabel != null &&
-            accountReport!['authentication'] == 'succeeded') {
-          await preferences.saveAccountLoginLabel(selectedAccount!, loginLabel);
-        }
-        await reloadAccountViews();
-      });
+          accountNeedsReload = true;
+          validateAccountReport(accountReport!);
+          selectedAccount = accountReport!['account']['id'] as String;
+          if (_foreground &&
+              epoch == _readEpoch &&
+              loginLabel != null &&
+              accountReport!['authentication'] == 'succeeded') {
+            await preferences.saveAccountLoginLabel(
+              selectedAccount!,
+              loginLabel,
+            );
+          }
+          await reloadAccountViews();
+        },
+        onError: (error) {
+          if (error is NativeFailure &&
+              error.code == 'SECRET_STORE_WRITE_UNKNOWN')
+            accountNeedsReload = true;
+        },
+      );
     } finally {
       login.fillRange(0, login.length, 0);
       password.fillRange(0, password.length, 0);
@@ -1949,7 +1959,6 @@ class HomeController extends ChangeNotifier {
         final client = core as IdentityRecoveryClient;
         final accountId = selectedAccount!;
         final epoch = _readEpoch;
-        accountNeedsReload = true;
         final preview = await client.prepareIdentityRecovery(
           login: login,
           password: password,
@@ -1971,6 +1980,7 @@ class HomeController extends ChangeNotifier {
             throw NativeFailure('CANCELLED', 'Account recovery was cancelled.');
           }
           try {
+            accountNeedsReload = true;
             accountReport = await client.confirmIdentityRecovery(preview);
             validateAccountReport(accountReport!);
           } finally {

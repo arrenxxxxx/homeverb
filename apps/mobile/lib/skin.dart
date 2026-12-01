@@ -1248,7 +1248,10 @@ class InlineStepper extends StatelessWidget {
               control: true,
             ),
           ),
-          for (final increase in [false, true])
+          for (final (increase, callback) in [
+            (false, onDecrease),
+            (true, onIncrease),
+          ])
             Positioned(
               left: increase ? null : 16,
               right: increase ? 0 : null,
@@ -1263,21 +1266,30 @@ class InlineStepper extends StatelessWidget {
                     'name': UiMessage(label),
                   }),
                 ),
-                enabled: (increase ? onIncrease : onDecrease) != null,
+                enabled: callback != null,
                 child: InkWell(
-                  onTap: increase ? onIncrease : onDecrease,
+                  onTap: callback,
                   child: Center(
                     child: Container(
                       width: 30,
                       height: 30,
                       alignment: Alignment.center,
-                      decoration: const BoxDecoration(
-                        color: Color(0xffe6e2d8),
+                      decoration: BoxDecoration(
+                        color: callback == null
+                            ? const Color(0xfff4f2ed)
+                            : MediaQuery.highContrastOf(context)
+                            ? Colors.black
+                            : const Color(0xffe6e2d8),
                         shape: BoxShape.circle,
                       ),
                       child: ExcludeSemantics(
                         child: Glyph(
                           increase ? 'step-plus' : 'step-minus',
+                          color: callback == null
+                              ? muted
+                              : MediaQuery.highContrastOf(context)
+                              ? Colors.white
+                              : ink,
                           size: 16,
                         ),
                       ),
@@ -1302,10 +1314,12 @@ class ValueSlider extends StatelessWidget {
     required this.formatValue,
     this.min = 0,
     this.max = 1,
+    this.divisions,
     super.key,
   });
   final String label, displayValue;
   final double value, min, max;
+  final int? divisions;
   final ValueChanged<double>? onChanged, onChangeEnd;
   final String Function(double) formatValue;
 
@@ -1330,6 +1344,7 @@ class ValueSlider extends StatelessWidget {
             value: value.clamp(min, max),
             min: min,
             max: max,
+            divisions: divisions,
             semanticFormatterCallback: formatValue,
             onChanged: onChanged,
             onChangeEnd: onChangeEnd,

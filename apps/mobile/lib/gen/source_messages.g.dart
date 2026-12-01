@@ -1979,6 +1979,10 @@ String? translateSource(
   "Estimated {value} min" => t.mobileEstimatedProgramMinutes(
     value: args["value"] ?? "{value}",
   ),
+  "Manage device" => t.mobileManageDevice,
+  "Show password" => t.mobileShowPassword,
+  "Hide password" => t.mobileHidePassword,
+  "Additional option (required)" => t.mobileRequiredAdditionalOption,
   _ => null,
 };
 
@@ -3909,5 +3913,9 @@ String? sourceForKey(String key) => switch (key) {
   "vendor.midea.dishwasher.details.child_lock.true" => "Enabled",
   "vendor.midea.dishwasher.details.child_lock.false" => "Disabled",
   "mobile.estimated_program_minutes" => "Estimated {value} min",
+  "mobile.manageDevice" => "Manage device",
+  "mobile.showPassword" => "Show password",
+  "mobile.hidePassword" => "Hide password",
+  "mobile.requiredAdditionalOption" => "Additional option (required)",
   _ => null,
 };

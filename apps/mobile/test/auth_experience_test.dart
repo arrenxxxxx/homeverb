@@ -67,6 +67,41 @@ void main() {
     },
   );
 
+  testWidgets(
+    'keyboard sign-in clears a revealed password and resets visibility',
+    (tester) async {
+      var submits = 0;
+      await tester.pumpWidget(page(onSubmit: (_, _) async => submits++));
+      await tester.pumpAndSettle();
+      final login = find.byKey(const ValueKey('credential:Meiju account'));
+      final password = find.byKey(const ValueKey('credential:Password'));
+      await tester.enterText(login, 'fictional-login');
+      expect(
+        tester.widget<TextField>(login).textInputAction,
+        TextInputAction.next,
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pump();
+      expect(tester.widget<TextField>(password).focusNode!.hasFocus, true);
+      await tester.enterText(password, 'fictional-password');
+      final eye = find.byTooltip('Show password');
+      expect(tester.getSize(eye).shortestSide, greaterThanOrEqualTo(48));
+      await tester.tap(eye);
+      await tester.pump();
+      expect(find.byTooltip('Hide password'), findsOneWidget);
+      expect(tester.widget<TextField>(password).obscureText, false);
+      expect(
+        tester.widget<TextField>(password).textInputAction,
+        TextInputAction.done,
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(submits, 1);
+      expect(tester.widget<TextField>(password).obscureText, true);
+      expect(tester.widget<TextField>(password).controller!.text, isEmpty);
+    },
+  );
+
   testWidgets('busy login has inline progress and cancel remains actionable', (
     tester,
   ) async {

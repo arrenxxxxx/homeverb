@@ -177,6 +177,7 @@ void main() {
         Future<void> tap(Finder finder) async {
           await tester.ensureVisible(finder);
           await tester.tap(finder);
+          await tester.pump(const Duration(milliseconds: 400));
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
         }

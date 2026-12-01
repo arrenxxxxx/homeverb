@@ -154,6 +154,64 @@ void main() {
     expect(tester.takeException(), isNull);
   }
 
+  testWidgets(
+    'loading a bounded target reserves its hero without a disabled extra control',
+    (tester) async {
+      final core = ClimateFixture();
+      final climate = core.capabilities.first;
+      climate['properties']['target_temperature'] = {
+        'type': 'integer',
+        'readable': true,
+        'writable': true,
+      };
+      climate['actions']['set'] = setter({
+        'target_temperature': {
+          'type': 'integer',
+          'minimum': 18,
+          'maximum': 30,
+          'multipleOf': 1,
+        },
+      });
+      final c = HomeController(core, LocalPreferences.memory());
+      await c.selectDevice(
+        core.device['id'],
+        readOnOpen: false,
+        prepareControls: false,
+      );
+      c.openingComponents.add('main');
+      Widget page() => MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ClimateControls(
+              controller: c,
+              onAction: (_) {},
+              onExecute: (_, _, _) async => false,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(page());
+      expect(c.readingLoading('main'), true);
+      expect(climateChoice(c, {'target_temperature'}), isNotNull);
+      expect(
+        find.byKey(const ValueKey('climate-stepper:target_temperature')),
+        findsNothing,
+      );
+      expect(find.byKey(const ValueKey('climate-increase')), findsNothing);
+      final y = tester.getTopLeft(find.text('Target temperature')).dy;
+      core.observations['climate.target_temperature'] = 24;
+      await c.refresh();
+      await tester.pumpWidget(page());
+      expect(find.byKey(const ValueKey('climate-increase')), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Target temperature')).dy,
+        closeTo(y, 1),
+      );
+      await tester.pumpWidget(const SizedBox());
+      c.dispose();
+    },
+  );
+
   testWidgets('device page has no routine refresh button', (tester) async {
     final (core, c, _) = await open(tester);
     core.calls.clear();
@@ -561,13 +619,26 @@ void main() {
       expect(find.text('Other settings'), findsNothing);
       final increase = find.byKey(const ValueKey('climate-increase'));
       final decrease = find.byKey(const ValueKey('climate-decrease'));
-      await tap(tester, increase);
+      await tester.tap(increase);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Requested: 24.5°C'), findsOneWidget);
+      await tester.tap(increase);
+      await tester.pump(const Duration(milliseconds: 399));
+      expect(find.text('Requested: 25°C'), findsOneWidget);
+      expect(find.text('24°C'), findsOneWidget);
+      expect(core.calls.where((call) => call['method'] == 'execute'), isEmpty);
+      core.executionGate = Completer<void>();
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(find.text('Requested: 25°C'), findsOneWidget);
+      core.executionGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Requested: 25°C'), findsNothing);
       expect(app.currentState!.id, 'C01');
       expect(
         core.calls
             .where((v) => v['method'] == 'execute')
             .single['command']['arguments'],
-        {'target_temperature': 24.5},
+        {'target_temperature': 25.0},
       );
       expect(c.observed('climate.target_temperature'), 24.0);
       expect(find.text('24°C'), findsOneWidget);
@@ -585,8 +656,11 @@ void main() {
       await tester.pumpAndSettle();
       final oldCallback = tester.widget<IconButton>(increase).onPressed!;
       core.calls.clear();
+      oldCallback();
+      await tester.pump(const Duration(milliseconds: 200));
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       oldCallback();
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.pumpAndSettle();
       expect(core.calls, isEmpty);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);

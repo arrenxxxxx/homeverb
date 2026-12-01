@@ -164,6 +164,7 @@ void main() {
       final schema = controller.capability(
         dishwasher,
       )!['actions']['start_cycle']['parameters']['properties'];
+      expect(find.text('Additional option (required)'), findsOneWidget);
       for (final parameter in ['program', 'additional']) {
         for (final value in schema[parameter]['enum'] as List) {
           final key = parameter == 'program'
@@ -204,6 +205,27 @@ void main() {
         expect(find.byIcon(Icons.door_front_door_outlined), findsOneWidget);
         expect(find.byIcon(Icons.tune), findsOneWidget);
         final action = find.byKey(ValueKey('control:0:${scenario.$3}'));
+        final lock = find.text(
+          'Program and options are locked during a cycle.',
+        );
+        expect(
+          tester.getBottomLeft(action).dy,
+          lessThan(tester.getTopLeft(lock).dy),
+        );
+        expect(
+          tester
+              .getBottomLeft(
+                find.byKey(const ValueKey('control:0:cancel_cycle')),
+              )
+              .dy,
+          lessThan(tester.getTopLeft(lock).dy),
+        );
+        expect(
+          tester.getBottomLeft(lock).dy,
+          lessThan(
+            tester.getTopLeft(find.byType(RadioListTile<Object>).first).dy,
+          ),
+        );
         expect(tester.widget<ActionButton>(action).style, '');
         expect(
           tester

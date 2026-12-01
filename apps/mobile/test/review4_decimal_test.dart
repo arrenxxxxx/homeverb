@@ -24,6 +24,46 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets(
+    'disabled step buttons retain distinct faces and legible symbols at high contrast',
+    (tester) async {
+      for (final highContrast in [false, true]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: MediaQuery(
+              data: MediaQueryData(highContrast: highContrast),
+              child: Material(
+                child: InlineStepper(
+                  label: 'Target',
+                  value: '4°C',
+                  onIncrease: () {},
+                  onDecrease: null,
+                ),
+              ),
+            ),
+          ),
+        );
+        final glyphs = tester.widgetList<Glyph>(find.byType(Glyph)).toList();
+        expect(glyphs.map((g) => g.name), ['step-minus', 'step-plus']);
+        expect(glyphs.first.color, isNot(glyphs.last.color));
+        final faces = tester
+            .widgetList<Container>(
+              find.descendant(
+                of: find.byType(InlineStepper),
+                matching: find.byType(Container),
+              ),
+            )
+            .map((c) => (c.decoration! as BoxDecoration).color!)
+            .toList();
+        expect(faces.first, isNot(faces.last));
+        if (highContrast) {
+          expect(glyphs.last.color, Colors.white);
+          expect(faces.last, Colors.black);
+        }
+      }
+    },
+  );
+
   for (final scenario in <(num, num, num, num, bool, num?)>[
     (4.1, 0.1, 0, 8, true, 4.2),
     (4.1, 0.1, 0, 8, false, 4.0),
@@ -63,6 +103,7 @@ void main() {
         } else {
           expect(callback, isNotNull);
           callback!();
+          await tester.pump(const Duration(milliseconds: 400));
           await tester.pumpAndSettle();
           final plans = core.calls
               .where((call) => call['method'] == 'plan')
@@ -101,6 +142,7 @@ void main() {
     expect(stepper.onIncrease, isNotNull);
     expect(stepper.onDecrease, isNull);
     stepper.onIncrease!();
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     final writes = core.calls
         .where((call) => call['method'] == 'execute')

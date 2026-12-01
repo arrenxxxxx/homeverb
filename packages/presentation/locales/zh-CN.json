@@ -1501,5 +1501,9 @@
   "vendor.midea.dishwasher.details.lower_zone_boost.false": "已关闭",
   "vendor.midea.dishwasher.details.child_lock.true": "已开启",
   "vendor.midea.dishwasher.details.child_lock.false": "已关闭",
-  "mobile.estimated_program_minutes": "预计 {value} 分钟"
+  "mobile.estimated_program_minutes": "预计 {value} 分钟",
+  "mobile.manageDevice": "管理设备",
+  "mobile.showPassword": "显示密码",
+  "mobile.hidePassword": "隐藏密码",
+  "mobile.requiredAdditionalOption": "附加选项（必选）"
 }

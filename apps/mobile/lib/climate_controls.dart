@@ -13,6 +13,7 @@ import 'localization.dart';
 import 'client_contract.dart';
 import 'receipts.dart';
 import 'skin.dart';
+import 'target_stepper.dart';
 
 export 'climate_capabilities.dart';
 
@@ -55,6 +56,7 @@ class _ClimateControlsState extends State<ClimateControls>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) return;
     selectionEpoch++;
+    sliderDraft = null;
   }
 
   Object? choiceValue(ClimateChoice choice) {
@@ -165,6 +167,14 @@ class _ClimateControlsState extends State<ClimateControls>
         c.observed(choice.property) is bool;
   }
 
+  bool numericControl(ClimateChoice choice) =>
+      choice.numeric &&
+      choice.available(c).length == choice.values.length &&
+      !(const {'wind_speed', 'fan_speed', 'speed'}.contains(choice.parameter) &&
+          choice.values.length <= 12);
+
+  (String, int)? sliderDraft;
+
   Widget scalar(ClimateChoice choice, {bool Function()? canInteract}) {
     final interactive = enabled && (canInteract?.call() ?? true);
     final epoch = c.controlEpoch, lifecycle = selectionEpoch;
@@ -199,18 +209,43 @@ class _ClimateControlsState extends State<ClimateControls>
         ),
       );
     }
-    if (choice.numeric &&
-        options.length == choice.values.length &&
-        !(const {
-              'wind_speed',
-              'fan_speed',
-              'speed',
-            }.contains(choice.parameter) &&
-            options.length <= 12)) {
+    if (numericControl(choice)) {
       final valid = observed is num && options.contains(observed);
       final step = choice.schema['multipleOf'] as num;
       final property =
           choice.capability['properties']?[choice.parameter] as Json? ?? {};
+      if (options.length > 12 &&
+          valid &&
+          choice.parameter != 'target_temperature') {
+        final index = sliderDraft?.$1 == choice.signature
+            ? sliderDraft!.$2
+            : options.indexOf(observed);
+        final minimum = (options.first as num).toDouble();
+        int snap(double value) =>
+            ((value - minimum) / step).round().clamp(0, options.length - 1);
+        String format(double value) =>
+            propertyValue(options[snap(value)], property);
+        return ValueSlider(
+          key: ValueKey('climate-slider:${choice.parameter}'),
+          label: localize(context, controlLabel(choice.parameter)),
+          displayValue: propertyValue(options[index], property),
+          value: (options[index] as num).toDouble(),
+          min: minimum,
+          max: (options.last as num).toDouble(),
+          divisions: options.length - 1,
+          formatValue: format,
+          onChanged: interactive
+              ? (v) => setState(() => sliderDraft = (choice.signature, snap(v)))
+              : null,
+          onChangeEnd: interactive
+              ? (v) {
+                  setState(() => sliderDraft = null);
+                  final value = options[snap(v)];
+                  if (value != c.observed(choice.property)) choose(value);
+                }
+              : null,
+        );
+      }
       return Row(
         key: ValueKey('climate-stepper:' + choice.parameter),
         children: [
@@ -364,7 +399,7 @@ class _ClimateControlsState extends State<ClimateControls>
                       : DeviceTypography.section,
                   lineHeight: DeviceTypography.lineHeight,
                 ),
-                if (!isSwitch(choice))
+                if (!isSwitch(choice) && !numericControl(choice))
                   const Copy(
                     'Choose one',
                     size: DeviceTypography.secondary,
@@ -459,17 +494,51 @@ class _ClimateControlsState extends State<ClimateControls>
 
   Widget temperature(ClimateChoice? targetChoice, ClimateChoice? powerChoice) {
     final target = c.observed('climate.target_temperature');
+    final device = c.selectedDevice, component = c.component;
+    final epoch = c.controlEpoch, lifecycle = selectionEpoch;
+    return TargetStepper(
+      key: ValueKey((
+        device,
+        component,
+        epoch,
+        lifecycle,
+        targetChoice?.signature,
+        target,
+      )),
+      observed: target is num ? target : null,
+      canSubmit: (v) =>
+          mounted &&
+          enabled &&
+          device == c.selectedDevice &&
+          component == c.component &&
+          epoch == c.controlEpoch &&
+          lifecycle == selectionEpoch &&
+          c.observed('climate.target_temperature') == target &&
+          targetChoice?.permits(c, v) == true,
+      onSubmit: (v) => send(targetChoice!, v, epoch, lifecycle),
+      builder: (requested, request) =>
+          temperatureCard(targetChoice, powerChoice, requested, request),
+    );
+  }
+
+  Widget temperatureCard(
+    ClimateChoice? targetChoice,
+    ClimateChoice? powerChoice,
+    num? requested,
+    ValueChanged<num> request,
+  ) {
+    final target = c.observed('climate.target_temperature');
     final power = c.observed('power.state');
     final epoch = c.controlEpoch, lifecycle = selectionEpoch;
     final options = targetChoice?.available(c) ?? [];
-    final schema = targetChoice?.schema;
+
     final bounded =
         targetChoice != null &&
         targetChoice.numeric &&
         options.length == targetChoice.values.length &&
         target is num &&
         options.contains(target);
-    final step = schema?['multipleOf'] as num?;
+    final index = bounded ? options.indexOf(requested ?? target) : -1;
     final white = readableInk(context, ink);
     final soft = readableInk(context, muted);
     Widget minus() => IconButton.filledTonal(
@@ -482,8 +551,8 @@ class _ClimateControlsState extends State<ClimateControls>
         foregroundColor: white,
         minimumSize: const Size(56, 56),
       ),
-      onPressed: enabled && bounded && options.contains(target - step!)
-          ? () => send(targetChoice, target - step, epoch, lifecycle)
+      onPressed: enabled && bounded && index > 0
+          ? () => request(options[index - 1] as num)
           : null,
       icon: const Icon(Icons.remove),
     );
@@ -491,13 +560,23 @@ class _ClimateControlsState extends State<ClimateControls>
       key: const ValueKey('climate-increase'),
       tooltip: localize(context, 'Increase target'),
       style: IconButton.styleFrom(minimumSize: const Size(56, 56)),
-      onPressed: enabled && bounded && options.contains(target + step!)
-          ? () => send(targetChoice, target + step, epoch, lifecycle)
+      onPressed: enabled && bounded && index >= 0 && index < options.length - 1
+          ? () => request(options[index + 1] as num)
           : null,
       icon: const Icon(Icons.add),
     );
-    final number = target == null && c.readingLoading(c.component)
-        ? Center(child: ReadingValue('—', loading: true, color: white))
+    final loadingTarget = target == null && c.readingLoading(c.component);
+    final reserveButtons =
+        loadingTarget && targetChoice != null && numericControl(targetChoice);
+    final number = loadingTarget
+        ? SizedBox(
+            height:
+                MediaQuery.textScalerOf(context).scale(64) *
+                DeviceTypography.lineHeight,
+            child: Center(
+              child: ReadingValue('—', loading: true, color: white),
+            ),
+          )
         : FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
@@ -569,13 +648,21 @@ class _ClimateControlsState extends State<ClimateControls>
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [minus(), plus()],
-              ),
+              )
+            else if (reserveButtons)
+              const SizedBox(height: 56),
           ] else
             Row(
               children: [
-                if (bounded) minus(),
+                if (bounded)
+                  minus()
+                else if (reserveButtons)
+                  const SizedBox(width: 56),
                 Expanded(child: number),
-                if (bounded) plus(),
+                if (bounded)
+                  plus()
+                else if (reserveButtons)
+                  const SizedBox(width: 56),
               ],
             ),
           Row(
@@ -587,13 +674,25 @@ class _ClimateControlsState extends State<ClimateControls>
                 size: 14,
                 lineHeight: DeviceTypography.lineHeight,
               ),
-              if (updating(targetChoice)) ...[
+              if (requested != null || updating(targetChoice)) ...[
                 const SizedBox(width: 6),
                 const OperationPulse(size: 16),
               ],
             ],
           ),
-          if (!bounded && targetChoice != null) ...[
+          if (requested != null)
+            Copy(
+              UiMessage('Requested: {value}', {
+                'value': propertyValue(
+                  requested == requested.round()
+                      ? requested.round()
+                      : requested,
+                  {'unit': 'celsius'},
+                ),
+              }),
+              center: true,
+            ),
+          if (!bounded && targetChoice != null && !loadingTarget) ...[
             const SizedBox(height: 12),
             scalar(targetChoice),
           ],

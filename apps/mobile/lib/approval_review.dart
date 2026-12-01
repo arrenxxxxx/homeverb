@@ -23,6 +23,14 @@ class ApprovalReview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final expiry = preview.expiresAt.toLocal();
+    final localExpiry = MaterialLocalizations.of(
+      context,
+    ).formatMediumDate(expiry);
+    final localTime = MaterialLocalizations.of(context).formatTimeOfDay(
+      TimeOfDay.fromDateTime(expiry),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
     final command = preview.command;
     final device = preview.descriptor['device'] as Json;
     final arguments = command['arguments'] as Json;
@@ -94,7 +102,8 @@ class ApprovalReview extends StatelessWidget {
               ),
               Copy(
                 UiMessage('Expires: {value}', {
-                  'value': preview.expiresAt.toUtc().toIso8601String(),
+                  'value':
+                      '$localExpiry $localTime (${preview.expiresAt.toUtc().toIso8601String()})',
                 }),
               ),
               Copy(

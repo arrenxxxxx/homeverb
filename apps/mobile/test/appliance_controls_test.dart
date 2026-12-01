@@ -319,6 +319,16 @@ void main() {
             expect(presets[1].left - presets[0].right, closeTo(8, 0.1));
             expect(find.text('quiet'), findsNWidgets(2));
             expect(find.text('boost'), findsOneWidget);
+            final sends = core.calls
+                .where((call) => call['method'] == 'execute')
+                .length;
+            await tap(
+              find.byKey(const ValueKey('appliance-option:speed:quiet')),
+            );
+            expect(
+              core.calls.where((call) => call['method'] == 'execute'),
+              hasLength(sends),
+            );
             await tap(
               find.byKey(const ValueKey('appliance-option:speed:boost')),
             );
@@ -367,6 +377,13 @@ void main() {
             expect(stepper.onIncrease, isNull);
             expect(stepper.onDecrease, isNotNull);
           } else if (family == 'media') {
+            expect(
+              find.descendant(
+                of: find.byKey(const ValueKey('property:source')),
+                matching: find.byIcon(Icons.chevron_right),
+              ),
+              findsOneWidget,
+            );
             await tap(find.byKey(const ValueKey('property:source')));
             await tap(find.byKey(const ValueKey('parameter:source:USB')));
             await tap(find.text('Apply'));
